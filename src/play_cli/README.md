@@ -103,3 +103,42 @@ can keep the child’s stdin open, alternate orders and step requests, record
 responses it needs, and start a new child after `finished`. The first version
 covers offline skirmish. Campaign, save/resume and online rooms are outside the
 current protocol.
+
+## Selected mod scenarios
+
+Build the headless scenario driver from the workspace root. Keep the built
+Terrain directory next to the executable. Supply the retail directory and the
+selected mod directory separately. For a combined installation both arguments
+can point to the same directory. Use a private working copy of the game data.
+
+```sh
+python3 -m tools.cargo_run -- build --profile fast -p vera20k-core --bin scenario-check
+check=$(python3 -m tools.cargo_run --resolve scenario-check --profile fast)
+ulimit -s 65536
+"$check" "$retail" "$mod" mission AREDDAWN.MAP 120
+"$check" "$retail" "$mod" 'coop:Mission Hard' MapsMO/Mission/coop_antigrav.map 120
+printf '%s\n' '{"cmd":"tick","ticks":120}' '{"cmd":"quit"}' |
+  "$check" "$retail" "$mod" 'coop:Challenge Medium' MapsMO/Challenge/c_freedom.map play
+```
+
+Use the campaign scenario name for `mission`. Use the relative map path and
+an exact mode from the external client's map catalog for `coop:MODE`.
+The latter reads ClientDefinitions, the map catalog, mode code and forced
+options. It uses the minimum human count and the first available sides,
+colors and starts. Idle human seats receive no orders. A map can stage its
+starting units outside the visible rectangle. For a loose file without a
+catalog entry, `battle` takes an absolute path and starts a generic skirmish.
+Its enemies, triggers and victory conditions can differ from the intended
+co-op configuration.
+
+A positive frame count prints a JSON summary. An early result can end the
+simulation before the requested count, which returns a nonzero exit code.
+Inspect `outcome`, `defeated` and `frames` together. The trigger count
+describes definitions. The extension flags identify enabled engine behavior.
+Neither measures completeness of scripted events or DLL compatibility.
+Use `play` instead of a frame count for the local line protocol above.
+
+For a deterministic replay check, run the same co-op map in separate
+processes with `lan:0:MODE` and `lan:1:MODE` and compare the `lockstep`
+arrays. Each seat must exist. These runs use an empty command stream and
+the replay network boundary. They do not connect peers or test a transport.

@@ -21,11 +21,20 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let [_, retail, folder, kind, map, frames] = args.as_slice() else {
         anyhow::bail!(
-            "usage: scenario-check RETAIL MOD mission|battle|coop:MODE|lan:SEAT:MODE MAP FRAMES"
+            "usage: scenario-check RETAIL MOD mission|battle|coop:MODE|lan:SEAT:MODE MAP FRAMES|play"
         );
     };
-    let frames: u32 = frames.parse()?;
-    ensure!(frames > 0, "expected a positive frame count");
+    let frames = if frames == "play" {
+        ensure!(
+            !kind.starts_with("lan:"),
+            "play accepts local scenarios only"
+        );
+        None
+    } else {
+        let n = frames.parse::<u32>()?;
+        ensure!(n > 0, "expected a positive frame count");
+        Some(n)
+    };
     let retail = Path::new(retail);
     let folder = ModFolder::open(Path::new(folder), None)?;
     let config = mod_resources(
@@ -112,8 +121,26 @@ fn main() -> Result<()> {
         }
         _ => anyhow::bail!("unknown scenario kind {kind}"),
     };
-    let mut scene = headless_scenario::load_selected(retail, map, 0x5eed, &mut assets, scenario)
+    let seed = 0x5eed;
+    let mut scene = headless_scenario::load_selected(retail, map, seed, &mut assets, scenario)
         .map_err(anyhow::Error::msg)?;
+    let Some(frames) = frames else {
+        use vera20k_core::play_cli::{
+            Session,
+            protocol::{self, Outcome},
+        };
+        let (mut session, ready) = Session::from_loaded(scene, map.to_owned(), seed, None, false)
+            .map_err(anyhow::Error::msg)?;
+        let mut stdout = std::io::stdout().lock();
+        protocol::write_event(&mut stdout, &ready).map_err(anyhow::Error::msg)?;
+        drop(ready);
+        return match protocol::run(&mut session, std::io::stdin().lock(), stdout)
+            .map_err(anyhow::Error::msg)?
+        {
+            Outcome::Finished => Ok(()),
+            Outcome::Failed(error) => Err(anyhow::Error::msg(error)),
+        };
+    };
     let start = scene.sim().session().tick();
     ensure!(
         scene.sim().session().current_house().is_some(),

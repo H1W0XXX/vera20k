@@ -85,18 +85,35 @@ impl Session {
             options.seed,
             launch,
         )?;
+        Self::from_loaded(
+            loaded,
+            options.map,
+            options.seed,
+            options.max_ticks,
+            options.spectate,
+        )
+    }
+
+    /// Keep the loaded world's mod rules, map additions and player assignment.
+    pub fn from_loaded(
+        loaded: headless_scenario::HeadlessScenario,
+        map: String,
+        seed: u32,
+        max_ticks: Option<u64>,
+        spectate: bool,
+    ) -> Result<(Self, Event), String> {
         let sim = loaded.sim();
         let house = sim
             .session()
             .current_house()
             .filter(|id| sim.houses().contains_key(id))
-            .ok_or("skirmish did not load a local house")?;
-        let mut session = Self::from_runtime(loaded.runtime, house, options.max_ticks);
-        session.spectate = options.spectate;
+            .ok_or("scenario did not load a local house")?;
+        let mut session = Self::from_runtime(loaded.runtime, house, max_ticks);
+        session.spectate = spectate;
         let ready = Event::Ready {
             schema: SCHEMA,
-            map: options.map,
-            seed: options.seed,
+            map,
+            seed,
             observation: session.observe(),
         };
         Ok((session, ready))
