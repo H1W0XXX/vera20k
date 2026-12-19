@@ -178,6 +178,12 @@ fn attack_rejects_limbo_and_shrouded_targets() {
     let mut sim = Simulation::new();
     let player = sim.interner_mut_for_test().intern("Player");
     let enemy = sim.interner_mut_for_test().intern("Enemy");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            player, 0, None, true, 0, 10,
+        ));
     let tank_type = sim.interner_mut_for_test().intern("MTNK");
 
     let mut actor = GameEntity::test_default(1, "MTNK", "Player", 4, 4);
@@ -305,4 +311,67 @@ fn mission_message_lookup_preserves_unresolved_labels_and_simulation_state() {
     };
     assert!(observation.messages.is_empty());
     assert!(!observation.input_locked);
+}
+
+#[test]
+fn secondary_campaign_house_is_controllable_but_another_multiplayer_seat_is_not() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::Health;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    for campaign in [true, false] {
+        let mut sim = Simulation::new();
+        let local = sim.interner_mut_for_test().intern("Escort");
+        let second = sim.interner_mut_for_test().intern("General");
+        let officer = sim.interner_mut_for_test().intern("Officer");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(local));
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::from_legacy_nonzero(!campaign));
+        sim.houses_mut_for_test()
+            .register(HouseState::new(local, 0, None, true, 0, 10));
+        let mut house = HouseState::new(second, 1, None, !campaign, 0, 10);
+        house.set_player_control_for_test(true);
+        sim.houses_mut_for_test().register(house);
+        let (entity, mut hot) = GameEntity::new_at_frame_zero_for_test(
+            1,
+            4,
+            4,
+            0,
+            0,
+            second,
+            Health::new(100),
+            officer,
+            EntityCategory::Infantry,
+            0,
+            5,
+            false,
+        );
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.entities_mut_for_test().insert_pair((entity, hot));
+        let mut session = Session::from_runtime(SimRuntime::from_simulation(sim), local, None);
+        let Event::State { observation } = session.handle(Request::State) else {
+            panic!("expected observation");
+        };
+        assert_eq!(observation.units.len(), usize::from(campaign));
+        if campaign {
+            assert_eq!(observation.units[0].owner, "General");
+            assert_eq!(observation.house.name, "Escort");
+        }
+        let event = session.handle(Request::Order {
+            order: Order::Stop { unit: 1 },
+        });
+        if campaign {
+            assert!(matches!(event, Event::Queued { .. }), "{event:?}");
+        } else {
+            assert!(
+                matches!(event, Event::Error { fatal: false, .. }),
+                "{event:?}"
+            );
+        }
+    }
 }

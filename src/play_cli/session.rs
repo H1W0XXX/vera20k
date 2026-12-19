@@ -204,18 +204,15 @@ impl Session {
         if let Some(reason) = order.rejects() {
             return Err(reason.into());
         }
+        let control = sim.control_projection();
         for &id in order.actors() {
-            if !sim
-                .entities()
-                .get_with_hot(id)
-                .is_some_and(|(actor, hot)| {
-                    let status = hot.status();
-                    actor.owner() == self.house
-                        && hot.is_alive()
-                        && status.is_active()
-                        && !status.in_limbo()
-                })
-            {
+            if !sim.entities().get_with_hot(id).is_some_and(|(actor, hot)| {
+                let status = hot.status();
+                control.can_order(actor.owner())
+                    && hot.is_alive()
+                    && status.is_active()
+                    && !status.in_limbo()
+            }) {
                 return Err(format!("object {id} is not an active local actor"));
             }
         }
@@ -226,7 +223,7 @@ impl Session {
                 .is_some_and(|(target, hot)| {
                     hot.is_alive()
                         && !hot.status().in_limbo()
-                        && (target.owner() == self.house
+                        && (control.can_order(target.owner())
                             || sim.fog().is_cell_visible(
                                 self.house,
                                 target.position.rx(),
@@ -438,6 +435,7 @@ impl Session {
             power_output,
             power_drain,
         };
+        let control = sim.control_projection();
         let mut units = Vec::new();
         let mut contacts = Vec::new();
         for (id, entity, hot) in sim.entities().iter_with_hot() {
@@ -445,7 +443,7 @@ impl Session {
                 continue;
             }
             let (x, y) = (entity.position.rx(), entity.position.ry());
-            let rows = if entity.owner() == self.house {
+            let rows = if control.can_order(entity.owner()) {
                 &mut units
             } else if sim.fog().is_cell_visible(self.house, x, y) {
                 &mut contacts

@@ -81,8 +81,10 @@ messages stay in delivery order. A later `state` does not repeat them.
 The mod checker uses the selected game's CSF and active Ares tables.
 
 Coordinates are map cells (`rx`, `ry`). Object IDs are scoped to the match.
-`units` includes local buildings. `contacts` is a diagnostic projection of
-non-owned objects in currently visible cells. It can expose the actual type
+`units` includes units and buildings whose owner accepts local tactical
+orders, including secondary campaign houses with `PlayerControl=yes`.
+The `owner` field preserves their individual house names. Production and
+economy still report the primary house. `contacts` shows other objects in currently visible cells. It can expose the actual type
 of a cloaked or disguised object in such a cell. The hash is a 16-digit hex
 string. Factory heads report `Building`, `Paused` or `Done`. Placement and
 cell reads leave the simulation tick unchanged.
