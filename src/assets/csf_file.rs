@@ -628,8 +628,15 @@ fn decode_csf_string(encoded: &[u8], stored_key: &str) -> CsfText {
         .iter()
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
+    // Some mod tables count the terminating NUL and padding in the
+    // record length. Keep the complete record for raw diagnostics, but
+    // stop display text at the wide string terminator before trimming.
+    let display = u16_values
+        .split(|&unit| unit == 0)
+        .next()
+        .unwrap_or_default();
     CsfText {
-        value: String::from_utf16_lossy(&normalize_whitespace(&u16_values)),
+        value: String::from_utf16_lossy(&normalize_whitespace(display)),
         raw: String::from_utf16_lossy(&u16_values),
         stored_key: stored_key.to_owned(),
     }
@@ -743,6 +750,23 @@ pub fn test_csf(entries: &[(&str, &str)]) -> CsfFile {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn display_stops_at_wide_nul_and_raw_preserves_record_padding() {
+        let raw = "  目标一  \0\0\0";
+        let base = build_test_csf("MSG", raw);
+        let extra = build_test_csf("NOTICE", "目标二\0\0");
+        let (table, _) = CsfFile::load_active(true, |name| match name {
+            "ra2md.csf" => Some(base.as_slice()),
+            "stringtable34.csf" => Some(extra.as_slice()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(table.get("msg"), Some("目标一"));
+        assert_eq!(table.raw_entry("msg"), Some(("MSG", raw)));
+        assert_eq!(table.get("notice"), Some("目标二"));
+        assert_eq!(table.raw_entry("notice"), Some(("NOTICE", "目标二\0\0")));
+    }
 
     fn supplemental_fixture(
         entries: &[(&str, &str)],
