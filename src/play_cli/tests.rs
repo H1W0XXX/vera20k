@@ -285,3 +285,24 @@ fn skipping_frame_hashes_leaves_the_observations_unchanged() {
     assert!(hashing.sim().next_frame_hashes_state());
     assert!(!quiet.sim().next_frame_hashes_state());
 }
+
+#[test]
+fn mission_message_lookup_preserves_unresolved_labels_and_simulation_state() {
+    let mut session = session();
+    let before = session.sim().state_hash();
+    let raw = session.mission_message("MISSION:INTRO".into());
+    assert_eq!(raw.label, "MISSION:INTRO");
+    assert!(raw.text.is_none());
+    session.set_message_lookup(|label| (label == "MISSION:INTRO").then(|| "出发".into()));
+    let msg = session.mission_message(raw.label);
+    assert_eq!(msg.text.as_deref(), Some("出发"));
+    assert_eq!(msg.tick, session.sim().session().tick());
+    let unresolved = session.mission_message("MISSING".into());
+    assert!(unresolved.text.is_none());
+    assert_eq!(before, session.sim().state_hash());
+    let Event::State { observation } = session.handle(Request::State) else {
+        panic!("expected a state response");
+    };
+    assert!(observation.messages.is_empty());
+    assert!(!observation.input_locked);
+}

@@ -60,7 +60,18 @@ pub enum FinishReason {
 }
 
 #[derive(Debug, Serialize)]
+pub struct MissionMessage {
+    pub tick: u64,
+    pub label: String,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Observation {
+    pub input_locked: bool,
+    /// In order, only the notices delivered during this tick request.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<MissionMessage>,
     pub tick: u64,
     pub binary_frame: u32,
     pub state_hash: String,

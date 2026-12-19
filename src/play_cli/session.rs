@@ -18,7 +18,7 @@ use crate::util::fixed_math::SIM_TICK_HZ;
 
 use super::command::{Order, Request};
 use super::observe::{
-    BuildOption, Event, Factory, FinishReason, House, Object, Observation, SCHEMA,
+    BuildOption, Event, Factory, FinishReason, House, MissionMessage, Object, Observation, SCHEMA,
 };
 
 const MAX_STEP: u32 = 4096;
@@ -45,7 +45,10 @@ pub struct SessionOptions {
     pub bots: Vec<(usize, String)>,
 }
 
+type MessageLookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub struct Session {
+    lookup: Option<MessageLookup>,
     runtime: SimRuntime,
     house: InternedId,
     max_ticks: Option<u64>,
@@ -114,7 +117,7 @@ impl Session {
             schema: SCHEMA,
             map,
             seed,
-            observation: session.observe(),
+            observation: session.observe(Vec::new()),
         };
         Ok((session, ready))
     }
@@ -139,6 +142,23 @@ impl Session {
             house,
             max_ticks,
             spectate: false,
+            lookup: None,
+        }
+    }
+
+    /// The caller owns asset selection. Never feed display text back into the simulation.
+    pub fn set_message_lookup(
+        &mut self,
+        lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) {
+        self.lookup = Some(Box::new(lookup));
+    }
+
+    pub(super) fn mission_message(&self, label: String) -> MissionMessage {
+        MissionMessage {
+            tick: self.sim().session().tick(),
+            text: self.lookup.as_ref().and_then(|lookup| lookup(&label)),
+            label,
         }
     }
 
@@ -152,18 +172,18 @@ impl Session {
     }
 
     pub fn eof(&self) -> Event {
-        self.finish(FinishReason::Eof)
+        self.finish(FinishReason::Eof, Vec::new())
     }
 
     pub fn handle(&mut self, request: Request) -> Event {
         let result = match request {
             Request::State => {
                 return Event::State {
-                    observation: self.observe(),
+                    observation: self.observe(Vec::new()),
                 };
             }
             Request::BuildOptions => return self.build_options(),
-            Request::Quit => return self.finish(FinishReason::Quit),
+            Request::Quit => return self.finish(FinishReason::Quit, Vec::new()),
             Request::Tick { ticks } if (1..=MAX_STEP).contains(&ticks) => return self.step(ticks),
             Request::Tick { .. } => Err(format!("ticks must be in 1..={MAX_STEP}")),
             Request::Order { order } => self.queue(order),
@@ -265,6 +285,7 @@ impl Session {
         let remaining = self
             .max_ticks
             .map_or(u64::MAX, |limit| limit.saturating_sub(tick));
+        let mut messages = Vec::new();
         let mut effects = FrameEffects::default();
         for _ in 0..u64::from(ticks).min(remaining) {
             let frame = match self.runtime.advance_frame(
@@ -287,6 +308,13 @@ impl Session {
                     fatal: true,
                 };
             }
+            for effect in frame.trigger_effects {
+                if let crate::sim::trigger_runtime::TriggerEffect::LocalizedMessage { csf_label } =
+                    effect
+                {
+                    messages.push(self.mission_message(csf_label));
+                }
+            }
             if !frame.tick.frame_committed {
                 // A spectator's view holds the end of a match it took no
                 // side in, not a defeat of its own.
@@ -300,24 +328,24 @@ impl Session {
                     },
                     None => FinishReason::MatchEnded,
                 };
-                return self.finish(reason);
+                return self.finish(reason, messages);
             }
         }
         if self
             .max_ticks
             .is_some_and(|limit| self.sim().session().tick() >= limit)
         {
-            return self.finish(FinishReason::TickLimit);
+            return self.finish(FinishReason::TickLimit, messages);
         }
         Event::State {
-            observation: self.observe(),
+            observation: self.observe(messages),
         }
     }
 
-    fn finish(&self, reason: FinishReason) -> Event {
+    fn finish(&self, reason: FinishReason, messages: Vec<MissionMessage>) -> Event {
         Event::Finished {
             reason,
-            observation: self.observe(),
+            observation: self.observe(messages),
         }
     }
 
@@ -394,7 +422,7 @@ impl Session {
         })
     }
 
-    fn observe(&self) -> Observation {
+    fn observe(&self, messages: Vec<MissionMessage>) -> Observation {
         let sim = self.sim();
         let names = sim.interner();
         let economy = sim.houses().get(&self.house).map(|house| house.economy());
@@ -457,6 +485,8 @@ impl Session {
             .resolved_terrain()
             .map_or((0, 0), |terrain| (terrain.width(), terrain.height()));
         Observation {
+            messages,
+            input_locked: sim.session().input_locked(),
             tick: sim.session().tick(),
             binary_frame: sim.session().binary_frame(),
             state_hash: format!("{:016x}", sim.state_hash()),

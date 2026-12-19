@@ -175,6 +175,14 @@ fn main() -> Result<()> {
         };
         let (mut session, ready) = Session::from_loaded(scene, map.to_owned(), seed, None, false)
             .map_err(anyhow::Error::msg)?;
+        match vera20k_core::assets::csf_file::CsfFile::load_active(assets.ships_ares(), |name| {
+            assets.get_ref(name)
+        }) {
+            Ok((table, _)) => {
+                session.set_message_lookup(move |label| table.get(label).map(str::to_owned))
+            }
+            Err(error) => eprintln!("CSF unavailable, returning message labels only: {error}"),
+        }
         let mut stdout = std::io::stdout().lock();
         protocol::write_event(&mut stdout, &ready).map_err(anyhow::Error::msg)?;
         drop(ready);
@@ -248,7 +256,18 @@ fn main() -> Result<()> {
             if trace_triggers {
                 let (springs, _) = scene.runtime.simulation.take_trigger_trace();
                 for spring in springs {
-                    eprintln!("spring {}", serde_json::to_string(&spring)?);
+                    let mut record = serde_json::to_value(&spring)?;
+                    for section in ["Triggers", "Events", "Actions"] {
+                        if let Some(row) = scene
+                            .map
+                            .ini
+                            .section_or_empty(section)
+                            .raw_value(&spring.trigger)
+                        {
+                            record[section] = serde_json::Value::String(row.to_owned());
+                        }
+                    }
+                    eprintln!("spring {record}");
                 }
             }
             effect_count += step.trigger_effects.len();

@@ -73,6 +73,13 @@ memory and streams responses without accumulating a transcript.
 | `order` with `order` | `queued` or `error` |
 | `quit`, or end of input | `finished` with a reason and the final observation |
 
+The observation reports `input_locked` during a scripted input lock. A
+`tick` response includes `observation.messages` when mission notices
+arrived, including on a final tick. Each entry carries the simulation
+`tick`, the original `label` and the resolved `text` or null. Repeated
+messages stay in delivery order. A later `state` does not repeat them.
+The mod checker uses the selected game's CSF and active Ares tables.
+
 Coordinates are map cells (`rx`, `ry`). Object IDs are scoped to the match.
 `units` includes local buildings. `contacts` is a diagnostic projection of
 non-owned objects in currently visible cells. It can expose the actual type
@@ -190,3 +197,6 @@ with `--features dev-overlays` and set `VERA_TRACE_TRIGGERS=1`. Each
 trigger ID, caller, object, cell and dispatched action results. A handled
 action can have no effect, for example when a waypoint is absent. Check
 the resulting simulation state too. The ordinary build omits this recorder.
+
+The dev trigger trace includes the authored Triggers, Events and Actions rows
+when available. The simulation still uses its parsed trigger records.

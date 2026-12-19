@@ -8,7 +8,9 @@ pub mod protocol;
 mod session;
 
 pub use command::{Order, Request};
-pub use observe::{BuildOption, Event, Factory, FinishReason, House, Object, Observation};
+pub use observe::{
+    BuildOption, Event, Factory, FinishReason, House, MissionMessage, Object, Observation,
+};
 pub use protocol::Outcome;
 pub use session::{Session, SessionOptions};
 
