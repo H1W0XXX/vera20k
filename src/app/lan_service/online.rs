@@ -99,7 +99,7 @@ impl DirectAdmission {
         seed: u32,
         peers: &[Option<SocketAddrV4>],
         map: &[u8],
-        client_code: Option<&crate::app::match_bootstrap::ClientCoopCode>,
+        client_code: Option<(&crate::app::match_bootstrap::ClientCoopCode, &str)>,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             peers.len() == launch.humans.len()
@@ -127,12 +127,16 @@ impl DirectAdmission {
         digest.update(&map_digest.finalize());
         // Match the exact catalog overlay bytes, in order, before accepting
         // any peer. Keep the ordinary direct-spawn scope unchanged.
-        if let Some(code) = client_code {
+        if let Some((code, effective_map)) = client_code {
             digest.update(b"client coop\0");
             digest.update(&(code.files.len() as u64).to_le_bytes());
-            for bytes in [code.scenario.as_bytes(), code.mode.as_bytes()]
-                .into_iter()
-                .chain(code.files.iter().map(Vec::as_slice))
+            for bytes in [
+                code.scenario.as_bytes(),
+                code.mode.as_bytes(),
+                effective_map.as_bytes(),
+            ]
+            .into_iter()
+            .chain(code.files.iter().map(Vec::as_slice))
             {
                 digest.update(&(bytes.len() as u64).to_le_bytes());
                 digest.update(bytes);

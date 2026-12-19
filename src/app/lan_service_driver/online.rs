@@ -31,8 +31,12 @@ pub(crate) fn begin_direct_spawn(
         .ok_or_else(|| anyhow::anyhow!("direct launch has no map"))?;
     let map = crate::util::file_system::read(std::path::Path::new(&map_file))
         .map_err(|error| anyhow::anyhow!("could not read {map_file}: {error}"))?;
-    let admission =
-        DirectAdmission::derive(&launch, seed, &direct.peers, &map, client_code.as_deref())?;
+    use crate::app::shell_network_setup::ExternalMap;
+    let source = if client_code.is_some() {
+        ExternalMap::ClientCoop
+    } else {
+        ExternalMap::Launcher
+    };
     let names: Vec<_> = launch
         .humans
         .iter()
@@ -45,10 +49,21 @@ pub(crate) fn begin_direct_spawn(
         shell_layout,
         &mut match_state.session,
         process_assets,
-        launch,
+        launch.clone(),
         crate::app::match_runtime::session::NetworkReturnContext::LanLobby,
-        None,
+        source,
     )?;
+    let effective = match client_code.as_deref() {
+        Some(code) => Some((
+            code,
+            match_state
+                .session
+                .network_local_map_effective_digest()
+                .ok_or_else(|| anyhow::anyhow!("co-op map has no effective digest"))?,
+        )),
+        None => None,
+    };
+    let admission = DirectAdmission::derive(&launch, seed, &direct.peers, &map, effective)?;
     if let Some(code) = client_code {
         match_state.session.set_direct_client_code(code)?;
     }

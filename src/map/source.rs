@@ -716,6 +716,41 @@ pub fn load_network_map_ini(
     )
 }
 
+/// A direct client mission uses the Ares missing-file rule on both peers.
+/// Callers must bind the expanded map to direct admission and check it again
+/// at load. Keep strict dependencies for ordinary room and launcher maps.
+pub fn load_client_coop_network_map(
+    root: &Path,
+    name: &str,
+    assets: &AssetManager,
+) -> Result<LoadedMapIni> {
+    use crate::rules::ini_parser::directives::{DiagnosticKind, DirectiveOptions};
+
+    let mut loaded = load_map_input_with_assets(
+        root,
+        name,
+        assets,
+        Some(MAX_TRANSFER_MAP_BYTES),
+        decode_metadata,
+    )?;
+    let (expanded, _) = crate::rules::retail_sources::expand_ini_with_assets(
+        assets,
+        loaded.ini,
+        name,
+        DirectiveOptions::production(),
+    )
+    .map_err(anyhow::Error::msg)?;
+    // A missing Phobos include already returned a hard error in traversal.
+    // Preserve errors for cycles, failed reads, limits and inheritance.
+    for diagnostic in expanded.diagnostics {
+        if diagnostic.kind != DiagnosticKind::IncludeMissing {
+            return Err(diagnostic.into());
+        }
+    }
+    loaded.ini = expanded.ini;
+    Ok(loaded)
+}
+
 fn decode_map_with_assets(input: MapInput<'_>, assets: &AssetManager) -> Result<LoadedMap> {
     let ini = if matches!(input.source, LoadedMapSource::Loose { .. }) {
         map_file::ini_from_file_bytes(input.bytes)?
@@ -1687,6 +1722,39 @@ mod tests {
                 "an unset folder or a root holds nothing: {unnamed:?}"
             );
         }
+    }
+
+    #[test]
+    fn network_effective_digest_client_coop_only_skips_missing_ares_includes() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let root = TestDirectory::new("client-coop-includes");
+        for (name, directive) in [
+            ("Coop.map", "\n[#include]\n0=optional.ini\n"),
+            ("Required.map", "\n[$Include]\n0=required.ini\n"),
+            ("Cycle.map", "\n[#include]\n0=cycle.ini\n"),
+        ] {
+            let mut bytes = SOURCE_TEST_MAP.to_vec();
+            bytes.extend_from_slice(directive.as_bytes());
+            root.write(name, &bytes);
+        }
+        root.write("cycle.ini", b"[#include]\n0=cycle.ini\n");
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+        let coop = |name| load_client_coop_network_map(root.path(), name, &assets);
+        let missing = coop("Coop.map").unwrap();
+        assert!(load_network_map_ini(root.path(), "Coop.map", &assets).is_err());
+        assert!(coop("Required.map").is_err());
+        assert!(coop("Cycle.map").is_err());
+        root.write("optional.ini", b"[General]\nBuildSpeed=.5\n");
+        let other = AssetManager::from_loose_root_for_test(root.path());
+        let included = load_client_coop_network_map(root.path(), "Coop.map", &other).unwrap();
+        assert_eq!(
+            missing.source.physical_identity(),
+            included.source.physical_identity()
+        );
+        assert_ne!(
+            effective_network_map_digest(&missing.ini, false, false),
+            effective_network_map_digest(&included.ini, false, false)
+        );
     }
 
     #[test]

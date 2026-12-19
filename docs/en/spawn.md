@@ -330,8 +330,12 @@ Each process holds exclusive access to a `.vera20k-spawn.lock` file
 in each directory until it exits. Reusing a folder, redirecting the
 profile or running alongside a regular game is refused.
 
-Direct admission also checks the selected mode and the ordered map code
-contents. Each client loads those same bytes after the start agreement.
+Direct admission also checks the selected mode, the ordered map code
+contents and the effective map after include expansion. Each client
+loads those same mode bytes after the start agreement. Catalog maps may
+omit a file referenced by Ares `[#include]` as in offline play. A
+missing Phobos `[$Include]`, a cyclic dependency or a failed read
+still blocks the launch. Ordinary room and launcher maps stay strict.
 
 Omit `[Relay]`, `GameMode`, `AIPlayers` and
 `IsSinglePlayer`. For a solo campaign use the ordinary campaign

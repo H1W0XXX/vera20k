@@ -613,7 +613,10 @@ fn install_spawned_setup(
         process_assets,
         launch,
         crate::app::match_runtime::session::NetworkReturnContext::Wol,
-        relay.room.as_ref().and_then(|room| room.map_name()),
+        relay.room.as_ref().and_then(|room| room.map_name()).map_or(
+            crate::app::shell_network_setup::ExternalMap::Launcher,
+            crate::app::shell_network_setup::ExternalMap::Room,
+        ),
     )?;
     // Refused before the lobby hears from this game, as a launch file is.
     let wol_terms = relay.room.as_ref().map(|room| room.wol_start.clone());

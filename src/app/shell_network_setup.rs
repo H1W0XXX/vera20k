@@ -579,9 +579,17 @@ pub fn external(protocol: Option<&NetworkSetupProtocol>) -> bool {
 
 pub use crate::app::match_protocol::network_setup::accept_external_session;
 
+/// Only a mod-catalog launch binds optional Ares includes to its direct scope.
+#[derive(Clone, Copy)]
+pub enum ExternalMap<'a> {
+    Launcher,
+    Room(&'a str),
+    ClientCoop,
+}
+
 /// Install an external launch's setup without a dialog
 /// (`NetworkSetupProtocol::dialogless`): the launcher already agreed the
-/// room. `room_map` is the map's name in an online room (`[Relay] Room`).
+/// room. An online room supplies its shared map name (`[Relay] Room`).
 pub fn install_external_setup(
     game_config: Option<&GameConfig>,
     wol: Option<&WolVisit>,
@@ -591,16 +599,9 @@ pub fn install_external_setup(
     process_assets: &ProcessAssets,
     launch: SkirmishLaunchSession,
     context: crate::app::match_runtime::session::NetworkReturnContext,
-    room_map: Option<&str>,
+    map: ExternalMap<'_>,
 ) -> anyhow::Result<()> {
-    accept_external_launch(
-        game_config,
-        session,
-        process_assets,
-        launch,
-        context,
-        room_map,
-    )?;
+    accept_external_launch(game_config, session, process_assets, launch, context, map)?;
     *protocol = Some(dialogless_for_context(
         wol,
         shell_layout,
@@ -619,7 +620,7 @@ pub fn accept_external_launch(
     process_assets: &ProcessAssets,
     launch: SkirmishLaunchSession,
     context: crate::app::match_runtime::session::NetworkReturnContext,
-    room_map: Option<&str>,
+    map: ExternalMap<'_>,
 ) -> anyhow::Result<()> {
     // The parser resolved the launcher's map beside spawn.ini to a local
     // path. Participants keep it in different directories, and the world
@@ -632,9 +633,9 @@ pub fn accept_external_launch(
         .selected_map_file
         .clone()
         .ok_or_else(|| anyhow::anyhow!("external launch has no map"))?;
-    let logical = match room_map {
-        Some(name) => name.to_owned(),
-        None => std::path::Path::new(&path)
+    let logical = match map {
+        ExternalMap::Room(name) => name.to_owned(),
+        ExternalMap::Launcher | ExternalMap::ClientCoop => std::path::Path::new(&path)
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| anyhow::anyhow!("external map has no file name"))?
@@ -649,7 +650,12 @@ pub fn accept_external_launch(
         let assets = process_assets
             .manager()
             .ok_or_else(|| anyhow::anyhow!("retail assets are unavailable"))?;
-        crate::map::source::load_network_map_ini(root, &path, assets)?
+        match map {
+            ExternalMap::ClientCoop => {
+                crate::map::source::load_client_coop_network_map(root, &path, assets)?
+            }
+            _ => crate::map::source::load_network_map_ini(root, &path, assets)?,
+        }
     };
     let effective = crate::map::source::effective_network_map_digest(&loaded.ini, false, false);
     launch.selected_map_file = Some(logical);

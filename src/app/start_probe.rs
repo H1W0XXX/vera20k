@@ -132,7 +132,7 @@ pub(crate) fn start_report(
         process,
         launch.clone(),
         NetworkReturnContext::Wol,
-        None,
+        crate::app::shell_network_setup::ExternalMap::Launcher,
     )?;
     let map = {
         let assets = process.manager().context("retail assets are unavailable")?;
