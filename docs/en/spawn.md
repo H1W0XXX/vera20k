@@ -324,6 +324,12 @@ Port=12345
 The second player swaps the two indices and puts the host's IPv4
 address in `[Other1]`. For two clients on one computer, use
 `127.0.0.1`, distinct ports and separate settings and launch folders.
+On Windows set `VERA20K_SPAWN_ISOLATED=1` in each child process and
+pass `--settings-dir` explicitly. Both directories must already exist.
+Each process holds exclusive access to a `.vera20k-spawn.lock` file
+in each directory until it exits. Reusing a folder, redirecting the
+profile or running alongside a regular game is refused.
+
 Direct admission also checks the selected mode and the ordered map code
 contents. Each client loads those same bytes after the start agreement.
 

@@ -52,8 +52,8 @@ impl Drop for InstanceGuard {
     fn drop(&mut self) {
         #[cfg(windows)]
         if !self.handle.is_null() {
-            // SAFETY: `handle` came from a successful CreateMutexW in
-            // `acquire`, is closed exactly once here, and is never duplicated.
+            // SAFETY: `handle` is an owned CreateMutexW or OpenMutexW handle.
+            // It is closed exactly once and is never duplicated.
             unsafe { CloseHandle(self.handle) };
         }
     }
@@ -81,6 +81,7 @@ unsafe extern "system" {
         initial_owner: i32,
         name: *const u16,
     ) -> *mut core::ffi::c_void;
+    fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> *mut core::ffi::c_void;
     fn GetLastError() -> u32;
     fn CloseHandle(object: *mut core::ffi::c_void) -> i32;
 }
@@ -131,6 +132,77 @@ pub fn acquire(window_title: &str) -> SingleInstance {
         }
     }
     SingleInstance::AlreadyRunning
+}
+
+/// An explicitly isolated external match keeps the ordinary mutex as well.
+/// Drop the group marker before releasing the last ordinary handle.
+#[cfg(windows)]
+pub struct IsolatedSpawn {
+    _profile: std::fs::File,
+    _session: std::fs::File,
+    _group: InstanceGuard,
+    _ordinary: InstanceGuard,
+}
+
+/// Two clients can run one LAN match on a Windows host when both launchers
+/// opt in and supply distinct writable profiles and launch directories.
+/// Exclusive file opens also catch differently spelled paths to one folder.
+#[cfg(windows)]
+pub fn acquire_isolated_spawn() -> anyhow::Result<IsolatedSpawn> {
+    use anyhow::Context;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let profile = crate::util::config::requested_settings_dir()
+        .context("isolated spawn requires --settings-dir")?;
+    let working = std::env::current_dir()?;
+    let lock = |dir: &std::path::Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(dir.join(".vera20k-spawn.lock"))
+            .with_context(|| format!("spawn directory busy or unavailable: {}", dir.display()))
+    };
+    let ordinary = wide(INSTANCE_MUTEX_NAME);
+    let marker = wide("VERA20K-ISOLATED-SPAWN");
+    // SAFETY: as in acquire(), both strings are live and NUL-terminated.
+    // Keep the global gate closed to interactive games and older launchers.
+    let (handle, status) = unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, ordinary.as_ptr());
+        (handle, GetLastError())
+    };
+    anyhow::ensure!(!handle.is_null(), "could not claim the VERA20k gate");
+    let ordinary = InstanceGuard { handle };
+    // Join an existing isolated group only. A running ordinary game owns
+    // no such marker, and a second launch may never create one for it.
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    // SAFETY: OpenMutexW returns a new owned handle or null. Neither call
+    // requests ownership, and both receive the live, terminated marker.
+    let handle = unsafe {
+        if another_copy_owns_gate(status) {
+            OpenMutexW(SYNCHRONIZE, 0, marker.as_ptr())
+        } else {
+            CreateMutexW(std::ptr::null(), 0, marker.as_ptr())
+        }
+    };
+    anyhow::ensure!(
+        !handle.is_null(),
+        "another non-isolated VERA20k instance is running or the spawn group is unavailable"
+    );
+    let group = InstanceGuard { handle };
+    let config = crate::util::config::GameConfig::load()?;
+    anyhow::ensure!(
+        config.paths.settings_dir() == profile,
+        "isolated spawn requires an independent settings folder without profile redirection"
+    );
+    Ok(IsolatedSpawn {
+        _profile: lock(profile)?,
+        _session: lock(&working)?,
+        _group: group,
+        _ordinary: ordinary,
+    })
 }
 
 /// Non-Windows hosts have no gate: the native mechanism is a Win32 named mutex
