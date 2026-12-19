@@ -94,6 +94,11 @@ impl Simulation {
                 .passengers
                 .wrapping_sub(entity.passenger_role().passenger_count() as i32)
         };
+        // Discovery can open a building during Reveal, before Unlimbo has
+        // published its first cell threat. In that case the first publication
+        // already sees the occupants. There is no old value to withdraw.
+        let refresh_occupants =
+            building && self.substrate.entities.cached_spatial_threat(id).is_some();
         let infantry_absorb = object.infantry_absorb;
         let extra_power = object.extra_power.output() > 0;
         let open_topped = object.open_topped;
@@ -141,16 +146,18 @@ impl Simulation {
                 );
                 if occupiable {
                     self.substrate.attach_garrison_occupant(id, payload);
-                    refresh_spatial_threat(
-                        &mut self.substrate,
-                        &self.interner,
-                        &self.house_alliances,
-                        &mut self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        id,
-                        rules,
-                        None,
-                    );
+                    if refresh_occupants {
+                        refresh_spatial_threat(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.house_alliances,
+                            &mut self.houses,
+                            self.map.resolved_terrain.as_ref(),
+                            id,
+                            rules,
+                            None,
+                        );
+                    }
                 } else if building {
                     if infantry_absorb {
                         self.substrate.set_infantry_absorber_entry(payload, true);
@@ -215,7 +222,7 @@ impl Simulation {
                     );
                 }
             }
-            if building
+            if refresh_occupants
                 && self
                     .substrate
                     .entities

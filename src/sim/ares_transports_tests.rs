@@ -106,3 +106,43 @@ fn an_open_topped_transport_payload_rides_on_guard() {
         Some(crate::sim::mission::MissionType::Guard)
     );
 }
+
+#[test]
+fn bunker_payload_can_arrive_before_the_first_threat_publication() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules();
+    let mut sim = arena(&rules);
+    let mut effects = FrameEffects::default();
+    let bunker = sim
+        .construct_object_limbo_at_height("NABNKR", "Americans", 10, 10, 0, 0, &rules, &mut effects)
+        .expect("construct bunker");
+    assert_eq!(sim.substrate.entities.cached_spatial_threat(bunker), None);
+    sim.create_ares_initial_payload(bunker, &rules, &mut effects);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(bunker)
+            .unwrap()
+            .passenger_role()
+            .occupants()
+            .count(),
+        4
+    );
+    assert_eq!(sim.substrate.entities.cached_spatial_threat(bunker), None);
+    crate::sim::house_threat::spatial_threat_after_unlimbo(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        bunker,
+        &rules,
+        None,
+    );
+    assert!(
+        sim.substrate
+            .entities
+            .cached_spatial_threat(bunker)
+            .is_some()
+    );
+}
