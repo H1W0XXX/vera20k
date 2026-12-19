@@ -1,4 +1,6 @@
 //! Exercise a selected mod's scenario bootstrap and first simulation frames.
+#[path = "scenario_check/loopback.rs"]
+mod loopback;
 use anyhow::{Result, ensure};
 use std::path::Path;
 use vera20k_core::{
@@ -21,7 +23,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let [_, retail, folder, kind, map, frames] = args.as_slice() else {
         anyhow::bail!(
-            "usage: scenario-check RETAIL MOD mission|battle|coop:MODE|lan:SEAT:MODE MAP FRAMES|play"
+            "usage: scenario-check RETAIL MOD mission|battle|coop:MODE|lan:SEAT:MODE|udp:MODE MAP FRAMES|play"
         );
     };
     let frames = if frames == "play" {
@@ -68,6 +70,45 @@ fn main() -> Result<()> {
     );
     assets.set_phobos_setting(phobos);
     assets.open_for_play();
+    let seed = 0x5eed;
+    if let Some(mode) = kind.strip_prefix("udp:") {
+        use vera20k_core::sim::scenario_bootstrap::MatchNetworkStart;
+        let frames = frames.ok_or_else(|| anyhow::anyhow!("UDP requires a frame count"))?;
+        let setup = ClientCoop::read(&folder, map, mode).map_err(anyhow::Error::msg)?;
+        let additions = setup
+            .code
+            .iter()
+            .map(|p| map_code(p))
+            .collect::<Result<Vec<_>>>()?;
+        let path = setup
+            .map
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("non-UTF8 map path"))?;
+        let mut scenes = Vec::new();
+        for seat in 0..setup.players {
+            let mut session = coop_session(map, &setup)?;
+            session.local_player_index = usize::from(seat);
+            let mut launch = MatchLaunchDescriptor::from_resolved(session)
+                .map_err(anyhow::Error::msg)?
+                .with_external_coop_starts();
+            launch.set_network_start(MatchNetworkStart {
+                max_ahead_frames: Some(loopback::AHEAD),
+                tournament: 0,
+                squad_lists: Default::default(),
+            });
+            scenes.push(
+                headless_scenario::load_selected(
+                    retail,
+                    path,
+                    seed,
+                    &mut assets,
+                    SelectedScenario::Lan(&launch, &additions),
+                )
+                .map_err(anyhow::Error::msg)?,
+            );
+        }
+        return loopback::run(scenes, seed, frames);
+    }
     let descriptor;
     let additions: Vec<IniFile>;
     let setup;
@@ -121,7 +162,6 @@ fn main() -> Result<()> {
         }
         _ => anyhow::bail!("unknown scenario kind {kind}"),
     };
-    let seed = 0x5eed;
     let mut scene = headless_scenario::load_selected(retail, map, seed, &mut assets, scenario)
         .map_err(anyhow::Error::msg)?;
     let Some(frames) = frames else {

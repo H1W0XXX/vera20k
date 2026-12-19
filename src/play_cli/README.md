@@ -142,3 +142,19 @@ For a deterministic replay check, run the same co-op map in separate
 processes with `lan:0:MODE` and `lan:1:MODE` and compare the `lockstep`
 arrays. Each seat must exist. These runs use an empty command stream and
 the replay network boundary. They do not connect peers or test a transport.
+
+Use `udp:MODE` with a frame count to exercise the LAN gameplay transport on
+loopback. For example, run the following on a two-player installation.
+
+```sh
+"$check" "$retail" "$mod" 'udp:Co-Op Medium' MapsMO/Cooperative/coop_amonster.map 120
+```
+
+Each human seat gets its own simulation and UDP sockets on 127.0.0.1 within
+the same process. This bypasses lobby discovery and uses the same local files.
+The driver checks startup, frame hashes and ordered Stop dispatch on each
+peer. With at least 40 requested frames, it issues Stop from each seat with
+a live actor at frame 5. Read `issued` for the selected house and actor IDs.
+Each `dispatched_per_seat` tuple adds the execution frame and success flag.
+An empty list means the run could check synchronization only. Some maps
+start without units or remove them before the order reaches the actor.
