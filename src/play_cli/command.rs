@@ -85,6 +85,10 @@ pub enum Order {
         unit: u64,
         building: u64,
     },
+    PlantC4 {
+        unit: u64,
+        building: u64,
+    },
     SuperWeapon {
         type_name: String,
         x: u16,
@@ -109,11 +113,13 @@ impl Order {
     }
 
     /// The objects an order names besides the ones it commands: the attack
-    /// target and the building a capture works on.
+    /// target and the building targeted by capture or demolition.
     pub(super) fn referenced(&self) -> &[u64] {
         match self {
             Self::Attack { target, .. } => std::slice::from_ref(target),
-            Self::Capture { building, .. } => std::slice::from_ref(building),
+            Self::Capture { building, .. } | Self::PlantC4 { building, .. } => {
+                std::slice::from_ref(building)
+            }
             _ => &[],
         }
     }
@@ -127,7 +133,8 @@ impl Order {
             | Self::AttackCell { unit, .. }
             | Self::Guard { unit, .. }
             | Self::Deploy { unit }
-            | Self::Capture { unit, .. } => std::slice::from_ref(unit),
+            | Self::Capture { unit, .. }
+            | Self::PlantC4 { unit, .. } => std::slice::from_ref(unit),
             Self::Sell { building } | Self::Repair { building } => std::slice::from_ref(building),
             Self::Unload { transport } => std::slice::from_ref(transport),
             Self::Rally { producers, .. } => producers,
@@ -207,6 +214,10 @@ impl Order {
             },
             Self::Capture { unit, building } => Command::CaptureBuilding {
                 engineer_id: unit,
+                target_building_id: building,
+            },
+            Self::PlantC4 { unit, building } => Command::PlantC4 {
+                attacker_id: unit,
                 target_building_id: building,
             },
             Self::SuperWeapon { type_name, x, y } => Command::LaunchSuperWeapon {

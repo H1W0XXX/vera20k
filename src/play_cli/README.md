@@ -95,7 +95,7 @@ cell reads leave the simulation tick unchanged.
 | `deploy`, `stop` | `unit` |
 | `move`, `attack_move`, `attack_cell`, `guard` | `unit`, `x`, `y` |
 | `attack` | `unit`, `target` |
-| `capture` | `unit`, `building` |
+| `capture`, `plant_c4` | `unit`, `building` |
 | `rally` | `producers` (array of IDs), `x`, `y` |
 | `build` | `type_name` |
 | `cancel_build` | `type_name`, optional `all` (defaults to `false`) |
@@ -134,20 +134,29 @@ printf '%s\n' '{"cmd":"tick","ticks":120}' '{"cmd":"quit"}' |
 Use the campaign scenario name for `mission`. Use the relative map path and
 an exact mode from the external client's map catalog for `coop:MODE`.
 The latter reads ClientDefinitions, the map catalog, mode code and forced
-options. It uses the minimum human count and the first available sides,
-colors and starts. Idle human seats receive no orders. A map can stage its
-starting units outside the visible rectangle. For a loose file without a
-catalog entry, `battle` takes an absolute path and starts a generic skirmish.
-Its enemies, triggers and victory conditions can differ from the intended
-co-op configuration.
+options. By default it uses the minimum human count and the first available
+sides, colors and starts. Set `VERA_COOP_PLAYERS` for the human count and
+`VERA_COOP_AI` for the number of friendly computer players. With positive
+`VERA_COOP_AI` the human count defaults to one. The combined count must fit
+the catalog limits and leave room for fixed houses. Idle human seats receive
+no orders. A map can stage its starting units outside the visible rectangle.
+For a loose file without a catalog entry, `battle` takes an absolute path
+and starts a generic skirmish. Its enemies, triggers and victory conditions
+can differ from the intended co-op configuration.
 
-When a briefing assigns a country to each player, set
-`VERA_COOP_COUNTRIES` to the zero-based country indices in human seat
-order. For example, `VERA_COOP_COUNTRIES=6,8,7` selects PsiCorps,
-Headquaters and ScorpionCell in MO 3.3.6. The list must contain one
-permitted country per human seat. The same setting applies to `coop`,
-`lan`, `udp` and `peer`. Use identical lists on every peer. Without a list the
-checker cycles through the eligible countries in catalog order.
+When a briefing assigns a country to each player, set `VERA_COOP_COUNTRIES`
+to the zero-based country indices in seat order, humans first and then
+friendly computers. For example, `VERA_COOP_COUNTRIES=6,8,7` selects
+PsiCorps, Headquaters and ScorpionCell in MO 3.3.6. The list must contain
+one permitted country per participant, excluding fixed houses. The same
+setting applies to `coop`, `lan`, `udp` and `peer`. Use identical lists on
+every peer. Without a list the checker cycles through the eligible countries
+in catalog order.
+
+For a C4-capable infantry unit, use `plant_c4` to issue the same
+Sabotage command as a desktop demolition click. As with `capture`,
+the target must be a visible object. A queued order can still fail
+during execution. Check the building and mission state after arrival.
 
 A positive frame count prints a JSON summary. An early result can end the
 simulation before the requested count, which returns a nonzero exit code.

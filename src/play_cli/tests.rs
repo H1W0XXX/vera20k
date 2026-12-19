@@ -172,7 +172,22 @@ fn place_mobile_rejects_building_and_defense_categories() {
 }
 
 #[test]
-fn attack_rejects_limbo_and_shrouded_targets() {
+fn plant_c4_preserves_the_actor_and_target_in_the_sabotage_command() {
+    let order: Order =
+        serde_json::from_str(r#"{"action":"plant_c4","unit":12,"building":45}"#).unwrap();
+    assert_eq!(order.actors(), &[12]);
+    assert_eq!(order.referenced(), &[45]);
+    assert!(matches!(
+        order.into_command(|_, _| unreachable!()),
+        Ok(crate::sim::command::Command::PlantC4 {
+            attacker_id: 12,
+            target_building_id: 45,
+        })
+    ));
+}
+
+#[test]
+fn attack_and_sabotage_reject_limbo_and_shrouded_targets() {
     use crate::sim::game_entity::GameEntity;
 
     let mut sim = Simulation::new();
@@ -220,18 +235,23 @@ fn attack_rejects_limbo_and_shrouded_targets() {
 
     let mut session = Session::from_runtime(SimRuntime::from_simulation(sim), player, None);
     for target in [2, 3] {
-        let event = session.handle(Request::Order {
-            order: Order::Attack { unit: 1, target },
-        });
-        match event {
-            Event::Error { message, fatal } => {
-                assert!(!fatal);
-                assert!(
-                    message.contains(&target.to_string()),
-                    "refusal names non-visible/limbo target {target}: {message}"
-                );
+        for order in [
+            Order::Attack { unit: 1, target },
+            Order::PlantC4 {
+                unit: 1,
+                building: target,
+            },
+        ] {
+            match session.handle(Request::Order { order }) {
+                Event::Error { message, fatal } => {
+                    assert!(!fatal);
+                    assert!(
+                        message.contains(&target.to_string()),
+                        "refusal names non-visible/limbo target {target}: {message}"
+                    );
+                }
+                other => panic!("order must refuse target {target}: {other:?}"),
             }
-            other => panic!("attack must refuse target {target}: {other:?}"),
         }
     }
 }
