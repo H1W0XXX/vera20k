@@ -390,8 +390,25 @@ impl Simulation {
                     owner,
                     rules,
                 );
+                let frame = self.session.binary_frame() as i32;
                 self.houses.get(&owner).and_then(|house| {
-                    house.pending_outcome(self.session.binary_frame() as i32, outcome_policy)
+                    let due = house.pending_outcome(frame, outcome_policy)?;
+                    // A later loss can restart one human's victory timer while
+                    // another human's earlier loss keeps its original deadline.
+                    // Exiting on the first deadline strands the other peer at
+                    // MaxAhead. Keep each verdict on its House until all the
+                    // pending human results can enter the same terminal frame.
+                    if self.session.execution_topology().is_lockstep()
+                        && house.is_human()
+                        && self.houses.values().any(|peer| {
+                            peer.is_human()
+                                && peer.outcome().is_some()
+                                && peer.pending_outcome(frame, outcome_policy).is_none()
+                        })
+                    {
+                        return None;
+                    }
+                    Some(due)
                 })
             };
             // What the Houses' anims and discoveries left for the world lands

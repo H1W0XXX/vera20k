@@ -1327,3 +1327,55 @@ fn reveal_entire_map_reveals_once_and_only_to_the_current_house() {
     assert!(!sim.fog.whole_map_revealed_for_owner(houses[1]));
     assert!(!sim.fog.is_cell_revealed(houses[1], 7, 7));
 }
+
+#[test]
+fn lockstep_waits_for_a_replaced_victory_before_either_peer_exits() {
+    use crate::sim::house_state::HouseOutcomeKind;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::FrameEffects;
+
+    let mut rules = rules(3);
+    rules.general.savour_delay_minutes = 0.1;
+    for early in [0, 1] {
+        for local in [0, 1] {
+            let (mut sim, owners) = sim_with_houses(&[0, 1, 2]);
+            sim.session.set_game_mode(ScenarioGameMode::Lan);
+            sim.session.install_network_timing(10);
+            sim.session.set_current_house_for_test(Some(owners[local]));
+            for &owner in &owners[..2] {
+                sim.houses
+                    .get_mut(&owner)
+                    .unwrap()
+                    .set_is_human_for_test(true);
+            }
+            let first = owners[early];
+            let later = owners[1 - early];
+            let mut effects = FrameEffects::default();
+            sim.session.set_binary_frame_for_test(90);
+            assert!(sim.flag_house_to_lose(first, &rules, false, &mut effects));
+            assert!(sim.flag_house_to_win(later, &rules, false, &mut effects));
+            sim.session.set_binary_frame_for_test(120);
+            assert!(sim.flag_house_to_lose(first, &rules, false, &mut effects));
+            assert!(sim.flag_house_to_lose(later, &rules, false, &mut effects));
+            assert_eq!(sim.houses[&first].outcome_timer().remaining(180), 0);
+            assert_eq!(sim.houses[&later].outcome_timer().remaining(180), 30);
+            // An AI result does not own a network endpoint.
+            assert!(
+                sim.houses
+                    .get_mut(&owners[2])
+                    .unwrap()
+                    .accept_win_result(120, 180, false)
+            );
+            for frame in [180, 209, 210] {
+                sim.session.set_binary_frame_for_test(frame);
+                sim.house_rung(&rules, None, false, &mut effects, None)
+                    .unwrap();
+                assert_eq!(
+                    sim.session.outcome_request(),
+                    (frame == 210).then_some(HouseOutcomeKind::Defeat),
+                    "early seat {early}, local seat {local}, frame {frame}"
+                );
+            }
+        }
+    }
+}
