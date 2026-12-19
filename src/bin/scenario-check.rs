@@ -302,8 +302,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Pick the first permitted sides, colours and free starts. These are local
-/// headless seats, with no transport or user orders.
+/// Resolve human countries, colours and available starts for all co-op modes.
 fn coop_session(map: &str, setup: &ClientCoop) -> Result<SkirmishLaunchSession> {
     let difficulty = match setup.difficulty {
         0 => AiDifficulty::Hard,
@@ -329,6 +328,27 @@ fn coop_session(map: &str, setup: &ClientCoop) -> Result<SkirmishLaunchSession> 
         .filter(|c| !setup.excluded_countries.contains(c))
         .collect();
     ensure!(!countries.is_empty(), "No eligible player countries");
+    // Scripted house checks can depend on seat order even when the
+    // catalog allows all permutations. Use the same roster for every peer.
+    let countries = match std::env::var("VERA_COOP_COUNTRIES") {
+        Ok(order) => {
+            let selected = order
+                .split(',')
+                .map(|id| id.trim().parse::<u8>())
+                .collect::<Result<Vec<_>, _>>()?;
+            ensure!(
+                selected.len() == usize::from(setup.players),
+                "VERA_COOP_COUNTRIES requires {} human seats",
+                setup.players
+            );
+            for id in &selected {
+                ensure!(countries.contains(id), "Country {id} unavailable on {map}");
+            }
+            selected
+        }
+        Err(std::env::VarError::NotPresent) => countries,
+        Err(err) => return Err(err.into()),
+    };
     let mut starts = (0..8).filter(|s| !setup.opponents.iter().any(|seat| seat.start == *s));
     let template = session.humans.remove(0);
     for index in 0..setup.players {

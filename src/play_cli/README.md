@@ -131,6 +131,14 @@ catalog entry, `battle` takes an absolute path and starts a generic skirmish.
 Its enemies, triggers and victory conditions can differ from the intended
 co-op configuration.
 
+When a briefing assigns a country to each player, set
+`VERA_COOP_COUNTRIES` to the zero-based country indices in human seat
+order. For example, `VERA_COOP_COUNTRIES=6,8,7` selects PsiCorps,
+Headquaters and ScorpionCell in MO 3.3.6. The list must contain one
+permitted country per human seat. The same setting applies to `coop`,
+`lan` and `udp`. Use identical lists on every peer. Without a list the
+checker cycles through the eligible countries in catalog order.
+
 A positive frame count prints a JSON summary. An early result can end the
 simulation before the requested count, which returns a nonzero exit code.
 Inspect `outcome`, `defeated` and `frames` together. The trigger count
