@@ -42,9 +42,10 @@ pub(super) fn place_starting_mcv(
     resolved_terrain: &ResolvedTerrainGrid,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<u64> {
-    // Some external missions put the starting MCV on a road just outside
+    // Some external missions put the starting MCV on land just outside
     // LocalSize. The OUTSIDE zone masks the underlying land. A normal
-    // Battle search there can discard every MCV before the intro runs.
+    // Battle search there can discard every MCV or move it onto the
+    // battlefield, where AI deploys a yard before the intro runs.
     // Only admit a free, explicitly authored staging cell. Movement, the
     // fallback search, and defeat tracking still use their normal rules.
     use crate::rules::terrain_rules::LandType;
@@ -61,9 +62,16 @@ pub(super) fn place_starting_mcv(
     if external_coop_start
         && let Some(cell) = resolved_terrain.cell(base_rx, base_ry)
         && cell.zone_type == crate::map::resolved_terrain::zone_class::OUTSIDE
-        && [LandType::Road, LandType::Clear]
-            .iter()
-            .any(|land| land.as_index() == cell.land_type)
+        && matches!(
+            LandType::from_index(cell.land_type),
+            Some(LandType::Road | LandType::Clear | LandType::Rough)
+        )
+        && let Some(base) = rules.object(mcv_type)
+        && rules
+            .terrain_rules
+            .semantics_for_land_type(cell.land_type)
+            .and_then(|land| land.cost_for_speed_type(base.speed_type))
+            .is_none_or(|cost| !cost.is_zero())
         && !cell.overlay_blocks
         && !cell.terrain_object_blocks
         && sim.substrate.occupancy.get(base_rx, base_ry).is_none()

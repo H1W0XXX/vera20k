@@ -1862,17 +1862,28 @@ fn lan_ai_only_observer_stays_network_timing_host_after_frame_one() {
 }
 
 #[test]
-fn external_coop_can_stage_a_base_unit_on_an_outside_road_but_not_water() {
+fn external_coop_stages_base_units_on_traversable_authored_ground() {
     use crate::map::resolved_terrain::zone_class;
     use crate::rules::terrain_rules::LandType;
-    let rules=RuleSet::from_ini(&launch_fixture_ini(
-        "[General]\nBaseUnit=AMCV\n[VehicleTypes]\n0=AMCV\n[AMCV]\nOwner=Americans\nStrength=1000\nSpeed=4\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
-    )).unwrap();
-    for (external, land, expected) in [
-        (true, LandType::Road, 1),
-        (false, LandType::Road, 0),
-        (true, LandType::Water, 0),
+    for (external, land, rough_speed, expected) in [
+        (true, LandType::Road, 100, 1),
+        (false, LandType::Road, 100, 0),
+        (true, LandType::Clear, 100, 1),
+        (true, LandType::Rough, 100, 1),
+        (true, LandType::Rough, 0, 0),
+        (false, LandType::Rough, 100, 0),
+        (true, LandType::Water, 100, 0),
+        (true, LandType::Rock, 100, 0),
     ] {
+        let mut ini = launch_fixture_ini(
+            "[General]\nBaseUnit=AMCV\n[VehicleTypes]\n0=AMCV\n\
+             [AMCV]\nOwner=Americans\nStrength=1000\nSpeed=4\nSpeedType=Track\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        ini.merge(&IniFile::from_str(&format!(
+            "[Road]\nTrack=100%\n[Clear]\nTrack=100%\n[Rough]\nTrack={rough_speed}%\n"
+        )));
+        let rules = RuleSet::from_ini(&ini).unwrap();
         let mut session = one_player_battle_launch("staging.map").session().clone();
         session.options.bases = true;
         session.options.unit_count = 0;
@@ -1910,7 +1921,7 @@ fn external_coop_can_stage_a_base_unit_on_an_outside_road_but_not_water() {
             &terrain,
             &launch,
         );
-        assert_eq!(result.spawned_mcvs, expected);
+        assert_eq!(result.spawned_mcvs, expected, "{land:?}, track={rough_speed}");
         assert_eq!(sim.object_placement_scope.depth(), 0);
     }
 }
