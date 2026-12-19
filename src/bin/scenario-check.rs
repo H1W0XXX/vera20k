@@ -113,6 +113,7 @@ fn main() -> Result<()> {
     let mut human_names = Vec::new();
     let descriptor;
     let additions: Vec<IniFile>;
+    let mut client_files = Vec::new();
     let setup;
     let mut map = map.as_str();
     let peer = kind
@@ -144,6 +145,11 @@ fn main() -> Result<()> {
         kind if kind.starts_with("coop:") || peer.is_some() => {
             let mode = peer.map_or_else(|| &kind[5..], |(_, mode)| mode);
             setup = ClientCoop::read(&folder, map, mode).map_err(anyhow::Error::msg)?;
+            client_files = setup
+                .code
+                .iter()
+                .filter_map(|path| path.file_name()?.to_str())
+                .collect();
             let mut session = coop_session(map, &setup)?;
             if let Some((index, _)) = peer {
                 session.local_player_index = index;
@@ -343,6 +349,16 @@ fn main() -> Result<()> {
         }
     }
     let rules = &scene.runtime.resources.rules;
+    let options = sim.session().game_options();
+    let mut checked_types = std::collections::BTreeMap::new();
+    if let Ok(types) = std::env::var("VERA_TRACE_RULE_TYPES") {
+        for name in types.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let value = rules.object(name).map(|object| {
+                serde_json::json!({"tech_level":object.tech_level, "spyable":object.spyable})
+            });
+            checked_types.insert(name.to_owned(), value);
+        }
+    }
     println!(
         "{}",
         serde_json::json!({
@@ -354,6 +370,12 @@ fn main() -> Result<()> {
             "defeated":scene.sim().local_player_defeated(),
             "globals":scene.sim().global_variables().iter().enumerate().filter_map(|(i,v)|v.then_some(i)).collect::<Vec<_>>(),
             "ares_launches":launches, "local_trigger_effects":effect_count, "first_messages":messages,
+            "client_files":client_files, "checked_types":checked_types,
+            "game_options":{
+                "multi_engineer":options.multi_engineer, "fog_of_war":options.fog_of_war,
+                "build_off_ally":options.build_off_ally, "ally_change_allowed":options.ally_change_allowed,
+                "short_game":options.short_game, "credits":options.starting_credits,
+            },
             "mode_trigger":scene.map.ini.section_or_empty("Triggers").is_present("MODEINT1"),
         })
     );

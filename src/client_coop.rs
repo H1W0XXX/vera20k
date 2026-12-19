@@ -95,6 +95,9 @@ pub fn session(
     o.crates = setup.crates.unwrap_or(o.crates);
     o.mcv_redeploy = setup.redeploy.unwrap_or(o.mcv_redeploy);
     o.build_off_ally = setup.build_off_ally.unwrap_or(o.build_off_ally);
+    o.multi_engineer = setup.multi_engineer.unwrap_or(o.multi_engineer);
+    o.fog_of_war = setup.fog_of_war.unwrap_or(o.fog_of_war);
+    o.ally_change_allowed = setup.ally_change_allowed.unwrap_or(o.ally_change_allowed);
     Ok(session)
 }
 

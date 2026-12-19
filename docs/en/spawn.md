@@ -290,6 +290,12 @@ Seed=24301
 
 The catalog supplies forced options, allied and enemy computers, map code
 and starting positions. The human roster uses the minimum player count.
+The launcher starts with the multiplayer lobby's checkbox and dropdown
+defaults. The mode's forced settings override these defaults, followed
+by the map's comma-separated ForcedOptions sections in order. The mode
+code loads first, then selected checkbox overlays in lobby order, then
+dropdown overlays. The launcher also reads MultiEngineer and FogOfWar
+from the client's ForcedSpawnIniOptions and applies the alliance setting.
 When `PlayerCount` is omitted or 1, the local player controls the first
 human seat. Other human seats remain idle. A mission that requires
 commands from several players may stall.
