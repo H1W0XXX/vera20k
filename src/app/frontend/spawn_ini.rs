@@ -190,6 +190,7 @@ pub enum SpawnGame {
         scenario: String,
         mode: String,
         countries: Option<String>,
+        allies: usize,
         direct: Option<DirectSpawn>,
     },
     Skirmish(Box<SkirmishLaunchSession>),
@@ -670,6 +671,7 @@ impl SpawnRequest {
                 scenario,
                 mode,
                 countries,
+                allies: ranged(settings, "ClientCoopAI", 0, 0, 7)? as usize,
                 direct: multiplayer
                     .then(|| direct_endpoints(&ini, settings, player_count))
                     .transpose()?,

@@ -500,6 +500,7 @@ impl App {
             scenario,
             mode,
             countries,
+            allies,
             direct,
         } = &mut request.game
         {
@@ -511,8 +512,18 @@ impl App {
             let setup = crate::assets::client_install::coop::ClientCoop::read(root, scenario, mode)
                 .map_err(anyhow::Error::msg)?;
             let path = setup.map.to_str().context("non-UTF8 client map path")?;
-            let mut session =
-                vera20k_core::client_coop::session(path, &setup, countries.as_deref())?;
+            let humans = match direct.as_ref() {
+                Some(peers) => peers.peers.len(),
+                None if *allies != 0 => 1,
+                None => usize::from(setup.players),
+            };
+            let mut session = vera20k_core::client_coop::session_with_roster(
+                path,
+                &setup,
+                countries.as_deref(),
+                humans,
+                *allies,
+            )?;
             session.options.game_speed = request.game_speed;
             log::info!(
                 "Client co-op: {scenario}, {mode}, humans={}, computers={}",
@@ -529,11 +540,6 @@ impl App {
                     .collect::<Result<_>>()?,
             };
             request.game = if let Some(direct) = direct.take() {
-                ensure!(
-                    direct.peers.len() == session.humans.len(),
-                    "{scenario} requires exactly {} human players",
-                    session.humans.len()
-                );
                 session.local_player_index = direct
                     .peers
                     .iter()

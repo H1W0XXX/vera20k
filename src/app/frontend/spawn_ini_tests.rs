@@ -944,6 +944,7 @@ fn client_coop_admits_only_relative_catalog_scenarios() {
         scenario,
         mode,
         countries,
+        allies: 0,
         direct: None,
     } = request.game
     else {
@@ -957,6 +958,9 @@ fn client_coop_admits_only_relative_catalog_scenarios() {
         "PlayerCount=2\nSeed=1",
         "GameMode=1",
         "AIPlayers=1",
+        "ClientCoopAI=-1",
+        "ClientCoopAI=8",
+        "ClientCoopAI=bad",
         "[Relay]\nRoom=game.ini",
     ] {
         assert!(
@@ -979,11 +983,12 @@ fn client_coop_admits_only_relative_catalog_scenarios() {
 #[test]
 fn client_coop_direct_indexes_peers_without_overriding_the_catalog_roster() {
     let text = "[Settings]\nScenario=MapsMO/Mission/a.map\nClientCoopMode=Mission Hard\n\
-                Seed=5\nPlayerCount=3\nSourceIndex=1\nPort=12001\n\
+                Seed=5\nClientCoopAI=1\nPlayerCount=3\nSourceIndex=1\nPort=12001\n\
                 [Other1]\nSourceIndex=2\nIp=127.0.0.1\nPort=12002\n\
                 [Other2]\nSourceIndex=0\nIp=127.0.0.1\nPort=12000\n";
     let SpawnGame::ClientCoop {
         direct: Some(direct),
+        allies: 1,
         ..
     } = SpawnRequest::parse(text).unwrap().game
     else {

@@ -15,7 +15,9 @@ pub struct CoopHouse {
 pub struct ClientCoop {
     pub map: PathBuf,
     pub code: Vec<PathBuf>,
+    /// Minimum and maximum participant slots, before fixed catalog houses.
     pub players: u8,
+    pub max_players: u8,
     pub opponents: Vec<CoopHouse>,
     pub side_count: u8,
     pub colors: Vec<u8>,
@@ -35,6 +37,19 @@ pub struct ClientCoop {
 }
 
 impl ClientCoop {
+    /// The lobby can put allied computers into open player slots. These are
+    /// distinct from AllyHouse and EnemyHouse, which must always be present.
+    pub fn roster_size(&self, humans: usize, allies: usize) -> Result<u8, String> {
+        let count = humans.saturating_add(allies);
+        if humans == 0 || !(self.players as usize..=self.max_players as usize).contains(&count) {
+            return Err(format!(
+                "Expected {}..={} co-op slots including at least one human, got {humans} humans and {allies} allied computers",
+                self.players, self.max_players
+            ));
+        }
+        Ok(count as u8)
+    }
+
     /// Resolve an explicit physical map, including unlisted maps for diagnostics.
     /// Only the catalog can supply the mode and its relative map code path.
     pub fn read(root: &Path, name: &str, mode: &str) -> Result<Self, String> {
@@ -87,6 +102,10 @@ impl ClientCoop {
         let players = number("MinPlayers")?.unwrap_or(1);
         if !(1..=8).contains(&players) {
             return Err(format!("Invalid co-op player count: {players}"));
+        }
+        let maximum = number("MaxPlayers")?.unwrap_or(players);
+        if !(players..=8).contains(&maximum) {
+            return Err(format!("Invalid co-op maximum: {maximum}"));
         }
         let mut opponents = Vec::new();
         for (prefix, allied) in [("AllyHouse", true), ("EnemyHouse", false)] {
@@ -254,6 +273,8 @@ impl ClientCoop {
             map,
             code,
             players: players as u8,
+            // Some clients advertise eight players while reserving two AI seats.
+            max_players: (maximum as u8).min(8 - opponents.len() as u8),
             opponents,
             side_count,
             colors,
@@ -285,7 +306,7 @@ mod tests {
         for folder in ["Resources", "INI/Map Code", "Maps/Coop"] {
             std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
-        let write = |path, text| std::fs::write(dir.path().join(path), text).unwrap();
+        let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
         write(
             "Resources/ClientDefinitions.ini",
             "[Settings]\nMPMapsPath=INI\\Lists.ini\n",
@@ -301,6 +322,21 @@ mod tests {
         let read = || ClientCoop::read(dir.path(), "Maps/Coop/Island.map", "Hard");
         let setup = read().unwrap();
         assert_eq!(setup.players, 2);
+        assert_eq!(setup.max_players, 2);
+        assert_eq!(setup.roster_size(1, 1).unwrap(), 2);
+        assert!(setup.roster_size(0, 2).is_err());
+        assert!(setup.roster_size(1, 0).is_err());
+        assert!(setup.roster_size(usize::MAX, 2).is_err());
+        for maximum in [1, 9] {
+            write("INI/Lists.ini", &format!("{catalog}MaxPlayers={maximum}\n"));
+            assert!(read().is_err());
+        }
+        write("INI/Lists.ini", &format!("{catalog}MaxPlayers=8\n"));
+        let expanded = read().unwrap();
+        assert_eq!(expanded.roster_size(6, 0).unwrap(), 6);
+        assert_eq!(expanded.roster_size(3, 3).unwrap(), 6);
+        assert!(expanded.roster_size(7, 0).is_err());
+        write("INI/Lists.ini", catalog);
         assert_eq!(setup.side_count, 2);
         assert_eq!(setup.colors, [3]);
         assert_eq!(setup.short_game, Some(false));

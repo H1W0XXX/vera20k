@@ -84,9 +84,10 @@ fn main() -> Result<()> {
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("non-UTF8 map path"))?;
         let mut scenes = Vec::new();
-        for seat in 0..setup.players {
-            let mut session = coop_session(map, &setup)?;
-            session.local_player_index = usize::from(seat);
+        let roster = coop_session(map, &setup)?;
+        for seat in 0..roster.humans.len() {
+            let mut session = roster.clone();
+            session.local_player_index = seat;
             let mut launch = MatchLaunchDescriptor::from_resolved(session)
                 .map_err(anyhow::Error::msg)?
                 .with_external_coop_starts();
@@ -394,7 +395,23 @@ fn coop_session(map: &str, setup: &ClientCoop) -> Result<SkirmishLaunchSession> 
                 .map_err(|_| anyhow::anyhow!("invalid country list"))
         })
         .transpose()?;
-    vera20k_core::client_coop::session(map, setup, order.as_deref())
+    let count = |name: &str, default: usize| -> Result<usize> {
+        match std::env::var(name) {
+            Ok(text) => Ok(text.parse()?),
+            Err(std::env::VarError::NotPresent) => Ok(default),
+            Err(e) => Err(e.into()),
+        }
+    };
+    let allies = count("VERA_COOP_AI", 0)?;
+    let humans = count(
+        "VERA_COOP_PLAYERS",
+        if allies == 0 {
+            usize::from(setup.players)
+        } else {
+            1
+        },
+    )?;
+    vera20k_core::client_coop::session_with_roster(map, setup, order.as_deref(), humans, allies)
 }
 
 fn trace_houses(sim: &vera20k_core::sim::world::Simulation) {

@@ -289,7 +289,7 @@ Seed=24301
 ```
 
 The catalog supplies forced options, allied and enemy computers, map code
-and starting positions. The human roster uses the minimum player count.
+and starting positions. The default offline roster uses the minimum player count.
 The launcher starts with the multiplayer lobby's checkbox and dropdown
 defaults. The mode's forced settings override these defaults, followed
 by the map's comma-separated ForcedOptions sections in order. The mode
@@ -302,9 +302,17 @@ commands from several players may stall.
 Use `ClientCoopCountries=6,8,7` on a three-seat map that permits those
 zero-based country indices when its briefing requires that order.
 
-For direct LAN play set `PlayerCount` to the catalog's minimum human
-count (at least two). Every participant uses the same game build, mod,
-scenario path, mode, country order, seed and speed. The host is source 0.
+For direct LAN play set `PlayerCount` to the actual number of humans
+(at least two). For example, two players can share a 1–2 player challenge.
+Optional `ClientCoopAI` adds friendly computers after those players and
+before the map's fixed houses. The number of humans plus these computers
+must fit `MinPlayers` through `MaxPlayers` and leave room for all fixed
+houses within eight slots. A local launch with `ClientCoopAI=1` uses a
+single human and one computer. Include both in `ClientCoopCountries`.
+The scenario driver accepts `VERA_COOP_PLAYERS` and `VERA_COOP_AI`.
+
+Every participant uses the same game build, mod, scenario path, mode,
+country order, number of allied computers, seed and speed. The host is source 0.
 The catalog fixes the seats and names. Give each participant one distinct
 `SourceIndex` from 0 to `PlayerCount - 1`. Under `[Settings]` put the
 local index and UDP port. In `[Other1]` through `[OtherN]` put the
