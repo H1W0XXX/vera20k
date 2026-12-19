@@ -135,6 +135,7 @@ pub struct MatchLaunchDescriptor {
     /// WOL Quick Co-op (`[0xA8B244] == 2`) at scenario load: the start
     /// callback is AssignStartingPoints `0x005EE9D0`.
     pub(super) quick_coop_starts: bool,
+    external_coop_starts: bool,
 }
 
 /// Deterministic lockstep settings installed before House construction.
@@ -212,6 +213,7 @@ impl MatchLaunchDescriptor {
             personal_rules: None,
             network_start: None,
             quick_coop_starts: false,
+            external_coop_starts: false,
         })
     }
 
@@ -253,6 +255,14 @@ impl MatchLaunchDescriptor {
 
     pub fn set_network_start(&mut self, start: MatchNetworkStart) {
         self.network_start = Some(start);
+    }
+
+    /// An external co-op catalog may park base units beyond LocalSize while
+    /// mission triggers control their arrival. Ordinary Battle retains its
+    /// original playfield checks.
+    pub fn with_external_coop_starts(mut self) -> Self {
+        self.external_coop_starts = true;
+        self
     }
 
     /// Assign starts as WOL Quick Co-op does (`0x0068755E`).
@@ -749,6 +759,8 @@ fn apply_resolved_skirmish_launch_session(
                         &slot.owner_name,
                         waypoint.rx,
                         waypoint.ry,
+                        descriptor.external_coop_starts
+                            && map_data.waypoints.get(&waypoint.index) == Some(waypoint),
                         bounds,
                         rules,
                         resolved_terrain,

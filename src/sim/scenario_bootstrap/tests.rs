@@ -1860,3 +1860,57 @@ fn lan_ai_only_observer_stays_network_timing_host_after_frame_one() {
         .mark_left_game();
     assert_eq!(sim.network_timing_host_house(), None);
 }
+
+#[test]
+fn external_coop_can_stage_a_base_unit_on_an_outside_road_but_not_water() {
+    use crate::map::resolved_terrain::zone_class;
+    use crate::rules::terrain_rules::LandType;
+    let rules=RuleSet::from_ini(&launch_fixture_ini(
+        "[General]\nBaseUnit=AMCV\n[VehicleTypes]\n0=AMCV\n[AMCV]\nOwner=Americans\nStrength=1000\nSpeed=4\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    )).unwrap();
+    for (external, land, expected) in [
+        (true, LandType::Road, 1),
+        (false, LandType::Road, 0),
+        (true, LandType::Water, 0),
+    ] {
+        let mut session = one_player_battle_launch("staging.map").session().clone();
+        session.options.bases = true;
+        session.options.unit_count = 0;
+        session.local_slot_mut().start_position =
+            crate::skirmish_launch::LaunchStartPosition::Position(0);
+        let mut launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+        if external {
+            launch = launch.with_external_coop_starts();
+        }
+        let map = one_start_prefix_map(Waypoint {
+            index: 0,
+            rx: 78,
+            ry: 50,
+        });
+        let terrain = crate::map::resolved_terrain::test_grid(96, 96, |rx, ry| {
+            let mut cell = crate::map::resolved_terrain::test_tiberium_cell(rx, ry);
+            cell.zone_type = zone_class::WATER;
+            cell.land_type = LandType::Water.as_index();
+            if (rx, ry) == (78, 50) {
+                cell.zone_type = zone_class::OUTSIDE;
+                cell.land_type = land.as_index();
+            }
+            cell
+        });
+        let mut sim = techno_constructor_start_sim(12, 96);
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.install_resolved_terrain_for_new_map(terrain.clone());
+        initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
+        let result = apply_explicit_skirmish_launch_session(
+            &mut sim,
+            &map,
+            &HouseRoster::default(),
+            &rules,
+            &terrain,
+            &launch,
+        );
+        assert_eq!(result.spawned_mcvs, expected);
+        assert_eq!(sim.object_placement_scope.depth(), 0);
+    }
+}

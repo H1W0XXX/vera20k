@@ -36,15 +36,61 @@ pub(super) fn place_starting_mcv(
     owner: &str,
     base_rx: u16,
     base_ry: u16,
+    external_coop_start: bool,
     bounds: NativeStartBounds,
     rules: &RuleSet,
     resolved_terrain: &ResolvedTerrainGrid,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<u64> {
-    place_starting_object_near_base(
+    // Some external missions put the starting MCV on a road just outside
+    // LocalSize. The OUTSIDE zone masks the underlying land. A normal
+    // Battle search there can discard every MCV before the intro runs.
+    // Only admit a free, explicitly authored staging cell. Movement, the
+    // fallback search, and defeat tracking still use their normal rules.
+    use crate::rules::terrain_rules::LandType;
+    let (id, category) = construct_starting_object(
         sim,
         mcv_type,
         owner,
+        base_rx,
+        base_ry,
+        STARTING_MCV_FACING,
+        rules,
+        resolved_terrain,
+    )?;
+    if external_coop_start
+        && let Some(cell) = resolved_terrain.cell(base_rx, base_ry)
+        && cell.zone_type == crate::map::resolved_terrain::zone_class::OUTSIDE
+        && [LandType::Road, LandType::Clear]
+            .iter()
+            .any(|land| land.as_index() == cell.land_type)
+        && !cell.overlay_blocks
+        && !cell.terrain_object_blocks
+        && sim.substrate.occupancy.get(base_rx, base_ry).is_none()
+    {
+        let scope = sim.object_placement_scope.open();
+        let placed = sim
+            .reveal_constructed_object_at_height_with_overlay_context(
+                id,
+                base_rx,
+                base_ry,
+                STARTING_MCV_FACING,
+                cell.level,
+                PlacementEvidence::EvaluateMark,
+                rules,
+                overlay_registry,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .is_some();
+        sim.object_placement_scope.close(scope);
+        if placed {
+            return Some(id);
+        }
+    }
+    unlimbo_starting_object_near_base(
+        sim,
+        id,
+        category,
         base_rx,
         base_ry,
         STARTING_MCV_FACING,
