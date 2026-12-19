@@ -973,8 +973,7 @@ fn desktop_config(
 )> {
     let ra2_dir = ra2_dir
         .map(|directory| {
-            directory
-                .canonicalize()
+            crate::assets::client_install::canonical_game_path(directory)
                 .with_context(|| format!("retail directory {}", directory.display()))
         })
         .transpose()?;

@@ -521,10 +521,46 @@ fn resolve_file(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     Ok(file_system::is_file(&path).then_some(path))
 }
 
+/// A Windows RAM disk can support metadata reads but reject
+/// GetFinalPathNameByHandle with ERROR_INVALID_FUNCTION. For this one
+/// error accept an existing local drive path only after checking every
+/// component. Links (including directory junctions) still require the
+/// operating system's canonical path resolution.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn canonical_game_path(path: &Path) -> std::io::Result<PathBuf> {
+    let result = std::fs::canonicalize(path);
+    #[cfg(windows)]
+    if let Err(error) = &result
+        && error.raw_os_error() == Some(1)
+    {
+        use std::path::{Component, Prefix};
+        let path = std::path::absolute(path)?;
+        let mut parts = path.components();
+        if !matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+            || parts.next() != Some(Component::RootDir)
+            || !parts.all(|part| matches!(part, Component::Normal(name)
+                if name.to_str().is_some_and(|s| !s.contains(':') && !s.ends_with([' ', '.']))))
+        {
+            return result;
+        }
+        let mut resolved = PathBuf::new();
+        for part in path.components() {
+            resolved.push(part);
+            if !matches!(part, Component::Prefix(_))
+                && file_system::is_link(&std::fs::symlink_metadata(&resolved)?)
+            {
+                return result;
+            }
+        }
+        return Ok(resolved);
+    }
+    result
+}
+
 fn canonical(path: &Path) -> Result<PathBuf, String> {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
-        file_system::canonicalize(path)
+        canonical_game_path(path)
             .map_err(|error| format!("Cannot resolve {}: {error}", path.display()))
     }
     // The browser's in-memory filesystem has no symlinks. All child segments

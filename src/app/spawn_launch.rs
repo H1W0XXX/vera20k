@@ -488,6 +488,12 @@ impl App {
         );
         request.check_room_read()?;
         let mut request = request.admit_loaded_modes(state.maps.modes())?;
+        // The mod this launch asked for is not in use (`app::mods`): end on
+        // the reason, which a start without the mod would bury in a rules
+        // mismatch with the other players.
+        if let Some(reason) = state.frontend.mods.refusal() {
+            anyhow::bail!("{reason}");
+        }
         // Resolve only after the selected mod has opened. Do not infer
         // opponents or map code from a loose spawnmap.ini.
         let client_code = if let SpawnGame::ClientCoop {
@@ -567,12 +573,6 @@ impl App {
                 )))]
                 SpawnTransport::Relay(_) => {}
             }
-        }
-        // The mod this launch asked for is not in use (`app::mods`): end on
-        // the reason, which a start without the mod would bury in a rules
-        // mismatch with the other players.
-        if let Some(reason) = state.frontend.mods.refusal() {
-            anyhow::bail!("{reason}");
         }
         Self::check_spawn_expectations(&state.config, &state.process_assets, &request)?;
         let expected = request.expected.clone();
