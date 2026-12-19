@@ -158,3 +158,15 @@ a live actor at frame 5. Read `issued` for the selected house and actor IDs.
 Each `dispatched_per_seat` tuple adds the execution frame and success flag.
 An empty list means the run could check synchronization only. Some maps
 start without units or remove them before the order reaches the actor.
+
+The solo campaign supports `mission:easy`, `mission:normal` and
+`mission:hard`. Plain `mission` starts at normal difficulty. For these
+standalone starts, the JSON field `campaign_rows` reports the actual human
+and computer difficulty rows installed by the simulation. Each run starts
+fresh, without carrying units or campaign progress from another scenario.
+
+In local frame-count runs, `local_trigger_effects` counts the presentation
+effects emitted by the simulation and `first_messages` maps each localized
+message label to the first step that emitted it (steps start at one).
+These effects help distinguish a loaded trigger from one that fired. The
+counts exclude gameplay actions without a presentation effect.

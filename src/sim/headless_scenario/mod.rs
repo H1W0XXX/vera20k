@@ -407,7 +407,7 @@ pub fn check_campaign_stage(
 
 /// The selected mod's map can be a solo campaign or a resolved slot launch.
 pub enum SelectedScenario<'a> {
-    Mission,
+    Mission { difficulty: i32 },
     Battle(&'a MatchLaunchDescriptor, &'a [IniFile]),
     Lan(&'a MatchLaunchDescriptor, &'a [IniFile]),
 }
@@ -427,7 +427,10 @@ pub fn load_selected(
             HeadlessLaunch::Slots(descriptor, additions),
             ScenarioGameMode::Lan,
         ),
-        SelectedScenario::Mission => (HeadlessLaunch::Mission, ScenarioGameMode::Campaign),
+        SelectedScenario::Mission { difficulty } => (
+            HeadlessLaunch::Mission { difficulty },
+            ScenarioGameMode::Campaign,
+        ),
         SelectedScenario::Battle(descriptor, additions) => (
             HeadlessLaunch::Slots(descriptor, additions),
             ScenarioGameMode::Skirmish,
@@ -441,7 +444,7 @@ pub fn load_selected(
 
 #[derive(Clone, Copy)]
 enum HeadlessLaunch<'a> {
-    Mission,
+    Mission { difficulty: i32 },
     Slots(&'a MatchLaunchDescriptor, &'a [IniFile]),
     Campaign {
         launch: crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'a>,
@@ -790,7 +793,7 @@ fn load_with_inputs(
     recorded_tiberium: Option<TiberiumFlags>,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
-        HeadlessLaunch::Mission => (None, None, None, None, None),
+        HeadlessLaunch::Mission { .. } => (None, None, None, None, None),
         HeadlessLaunch::Slots(launch, _) => (Some(launch), None, None, None, None),
         HeadlessLaunch::Campaign {
             launch,
@@ -913,7 +916,7 @@ fn load_with_inputs(
     // Rules were read (`ares_switch::ares_way`).
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
     let mode_class = slot_launch.map(|launch| launch.session().mode.class);
-    let rule_policy = if matches!(launch, HeadlessLaunch::Mission) {
+    let rule_policy = if matches!(launch, HeadlessLaunch::Mission { .. }) {
         crate::rules::rule_policy::RulePolicy::stock_campaign()
     } else if let Some(start) = campaign {
         start.rule_policy()
@@ -948,13 +951,17 @@ fn load_with_inputs(
             plan.bind_native_rules_receipt(native_rules_receipt, launch, &rules)
                 .map_err(|error| format!("admit rebuilt launch Countries: {error}"))?,
         ),
-        (HeadlessLaunch::Campaign { .. } | HeadlessLaunch::Mission, None) => {
+        (HeadlessLaunch::Campaign { .. } | HeadlessLaunch::Mission { .. }, None) => {
             FreshScenarioPrefix::Campaign {
                 native_rules_receipt,
                 rules: &rules,
                 map_data: &map,
                 house_roster: &house_roster,
-                difficulty: campaign.map_or(1, AuthoredCampaignStart::difficulty),
+                difficulty: match launch {
+                    HeadlessLaunch::Mission { difficulty } => difficulty,
+                    HeadlessLaunch::Campaign { launch, .. } => launch.start.difficulty(),
+                    HeadlessLaunch::Slots(..) => unreachable!(),
+                },
                 mission_counter: campaign.map_or(1, AuthoredCampaignStart::mission_counter),
                 game_options: campaign_options.as_ref(),
                 campaign_index: 0,

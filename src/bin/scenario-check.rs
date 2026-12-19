@@ -23,7 +23,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let [_, retail, folder, kind, map, frames] = args.as_slice() else {
         anyhow::bail!(
-            "usage: scenario-check RETAIL MOD mission|battle|coop:MODE|lan:SEAT:MODE|udp:MODE MAP FRAMES|play"
+            "usage: scenario-check RETAIL MOD mission[:easy|normal|hard]|battle|coop:MODE|lan:SEAT:MODE|udp:MODE MAP FRAMES|play"
         );
     };
     let frames = if frames == "play" {
@@ -121,7 +121,11 @@ fn main() -> Result<()> {
         })
         .transpose()?;
     let scenario = match kind.as_str() {
-        "mission" => SelectedScenario::Mission,
+        // DifficultyModeHuman uses the campaign player's row. The opponent
+        // takes the complementary row in initialize_campaign_startup.
+        "mission:easy" => SelectedScenario::Mission { difficulty: 0 },
+        "mission" | "mission:normal" => SelectedScenario::Mission { difficulty: 1 },
+        "mission:hard" => SelectedScenario::Mission { difficulty: 2 },
         "battle" => {
             let session = headless_scenario::battle_session(
                 map,
@@ -191,6 +195,8 @@ fn main() -> Result<()> {
         trace_houses(scene.sim());
     }
     let mut hashes = Vec::new();
+    let mut effect_count = 0usize;
+    let mut messages = std::collections::BTreeMap::<String, u32>::new();
     if peer.is_some() {
         use vera20k_core::sim::{
             replay::{ReplayNetworkBoundary, prepare_authored_replay_world},
@@ -222,7 +228,22 @@ fn main() -> Result<()> {
         }
     } else {
         for i in 0..frames {
-            scene.tick();
+            use vera20k_core::sim::{
+                trigger_runtime::TriggerEffect,
+                world::{FrameEffects, TickLane},
+            };
+            let step = scene.runtime.advance_frame(
+                &[],
+                headless_scenario::SIM_TICK_MS,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )?;
+            effect_count += step.trigger_effects.len();
+            for effect in step.trigger_effects {
+                if let TriggerEffect::LocalizedMessage { csf_label } = effect {
+                    messages.entry(csf_label).or_insert(i + 1);
+                }
+            }
             if trace && matches!(i, 0 | 4 | 20 | 45 | 89 | 90) {
                 trace_houses(scene.sim());
             }
@@ -241,9 +262,11 @@ fn main() -> Result<()> {
             "map":map, "rules":assets.ini_roots().rules(), "ares":rules.ares(), "phobos":rules.phobos(),
             "houses":scene.sim().houses().len(), "theater":scene.map.header.theater,
             "triggers":scene.map.ini.section_or_empty("Triggers").entry_count(),
+            "campaign_rows":scene.sim().session().campaign_house_difficulties().map(|(human,ai)|[human as i32,ai as i32]),
             "frames":committed, "lockstep":hashes, "outcome":format!("{:?}",scene.sim().session().outcome_request()),
             "defeated":scene.sim().local_player_defeated(),
             "globals":scene.sim().global_variables().iter().enumerate().filter_map(|(i,v)|v.then_some(i)).collect::<Vec<_>>(),
+            "local_trigger_effects":effect_count, "first_messages":messages,
             "mode_trigger":scene.map.ini.section_or_empty("Triggers").is_present("MODEINT1"),
         })
     );
