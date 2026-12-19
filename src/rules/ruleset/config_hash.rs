@@ -867,7 +867,9 @@ impl RuleSet {
                 &self.attach_effect_types,
                 self.attach_effect_globals,
                 &self.crit_globals,
-                objects,
+                // JSON map keys cannot encode (category, ID). Preserve the
+                // BTreeMap's ordering and identity as a sequence of pairs.
+                objects.iter().collect::<Vec<_>>(),
                 weapons,
                 warheads,
                 countries,

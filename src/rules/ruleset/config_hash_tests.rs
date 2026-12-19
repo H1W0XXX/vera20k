@@ -120,6 +120,21 @@ fn folded_digest(ini: &str) -> u64 {
 const VERSES: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
 
 #[test]
+fn phobos_attach_effects_and_crit_survive_object_identity_serialization() {
+    let digest = |delay: i32, per_target: bool| {
+        folded_digest(&format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\nCrit.ApplyChancePerTarget={per_target}\n\
+             [AttachEffectTypes]\n0=BOOST\n[BOOST]\nDuration=40\n\
+             [VehicleTypes]\n0=TANK\n[TANK]\nAttachEffect.AttachTypes=BOOST\n\
+             AttachEffect.Delays={delay}\n"
+        ))
+    };
+    let baseline = digest(5, false);
+    assert_ne!(baseline, digest(7, false));
+    assert_ne!(baseline, digest(5, true));
+}
+
+#[test]
 fn a_phobos_game_folds_its_parts_even_with_stock_values() {
     for corridor in [true, false] {
         let general =
