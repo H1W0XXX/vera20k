@@ -723,6 +723,102 @@ fn click_fire(
             return false;
         }
     }
+    dispatch_launch(
+        sim,
+        rules,
+        owner,
+        sw_type_id,
+        sw,
+        cell,
+        overlay_registry,
+        frame_effects,
+        payment,
+    );
+    // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
+    let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
+        .is_some_and(|instance| instance.one_time);
+    //6CBB1B returns before placement-Anim retirement/recharge for one-time.
+    if !one_time && !sw.manual_control && !sw.pre_click && !sw.post_click {
+        Simulation::release_super_anim(
+            &mut sim.substrate,
+            &mut sim.super_weapons,
+            owner,
+            sw_type_id,
+        );
+    }
+    let frame = sim.session.binary_frame();
+    if let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_type_id) {
+        if selecting_paid_source {
+            // Selection neither consumes a one-time grant nor starts recharge.
+            instance.is_ready = false;
+            return true;
+        }
+        instance.finish_click_fire(sw, frame);
+    }
+    true
+}
+
+impl Simulation {
+    /// Phobos TActionExt::RunSuperWeaponAt calls SuperClass::Launch directly.
+    /// This can fire an ungranted power. Only the original recharge timer is
+    /// restored after Reset, leaving the launch effects and shot history intact.
+    pub(crate) fn launch_waypoint_super(
+        &mut self,
+        rules: &RuleSet,
+        owner: InternedId,
+        name: &str,
+        cell: (u16, u16),
+        overlays: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let (Some(id), Some(sw)) = (self.interner.get(name), rules.super_weapon(name)) else {
+            return;
+        };
+        let Some(instance) = super_instance(&mut self.super_weapons, owner, id) else {
+            return;
+        };
+        let saved = instance.charge_timer();
+        instance.is_ready = true;
+        dispatch_launch(
+            self,
+            rules,
+            owner,
+            id,
+            sw,
+            cell,
+            overlays,
+            effects,
+            Some((id, sw)),
+        );
+        super::reset_super(
+            &self.interner,
+            &self.session,
+            &mut self.substrate,
+            &mut self.sound_events,
+            &mut self.super_weapons,
+            rules,
+            owner,
+            name,
+        );
+        if let Some(instance) = super_instance(&mut self.super_weapons, owner, id) {
+            instance.store_charge_timer(saved);
+        }
+    }
+}
+
+/// Shared effects of SuperClass::Launch, independent of player click admission
+/// and of the caller's subsequent recharge or reset policy.
+fn dispatch_launch(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw_type_id: InternedId,
+    sw: &SuperWeaponType,
+    cell: (u16, u16),
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+    payment: Option<(InternedId, &SuperWeaponType)>,
+) {
     let launched_by = launch(
         sim,
         rules,
@@ -807,28 +903,6 @@ fn click_fire(
         );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
-    let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
-        .is_some_and(|instance| instance.one_time);
-    //6CBB1B returns before placement-Anim retirement/recharge for one-time.
-    if !one_time && !sw.manual_control && !sw.pre_click && !sw.post_click {
-        Simulation::release_super_anim(
-            &mut sim.substrate,
-            &mut sim.super_weapons,
-            owner,
-            sw_type_id,
-        );
-    }
-    let frame = sim.session.binary_frame();
-    if let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_type_id) {
-        if selecting_paid_source {
-            // Selection neither consumes a one-time grant nor starts recharge.
-            instance.is_ready = false;
-            return true;
-        }
-        instance.finish_click_fire(sw, frame);
-    }
-    true
 }
 
 /// Pure admission apart from existing type-specific refusal feedback. Reused

@@ -1845,6 +1845,7 @@ impl TriggerRuntime {
 
 #[path = "trigger_runtime_ares.rs"]
 mod ares;
+mod phobos;
 
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_ares_tests.rs"]

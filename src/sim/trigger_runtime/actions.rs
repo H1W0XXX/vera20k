@@ -416,6 +416,10 @@ impl Simulation {
         let sound = action.sound.as_ref();
         let action = &action.entry;
         match action.kind {
+            506 if rules.phobos() => {
+                self.phobos_waypoint_launch(action, rules, overlay_registry, frame_effects);
+                // Phobos treats an unavailable waypoint or launcher as handled.
+            }
             6 => {
                 // Steam gamemd, Execute6DEBF9..6DEC3B:
                 // shared6E45E0 selects the House, then IHouse vt+38 is

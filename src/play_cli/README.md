@@ -170,3 +170,8 @@ effects emitted by the simulation and `first_messages` maps each localized
 message label to the first step that emitted it (steps start at one).
 These effects help distinguish a loaded trigger from one that fired. The
 counts exclude gameplay actions without a presentation effect.
+
+The JSON field `ares_launches` groups nonzero Ares launch counts by house
+and superweapon type at the end of the run. These counts include launches
+from all sources. Compare them with an unchanged map when testing a
+specific trigger in a separate copy.

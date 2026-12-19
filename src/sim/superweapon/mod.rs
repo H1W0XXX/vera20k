@@ -707,6 +707,10 @@ impl SuperWeaponInstance {
         self.can_lose
     }
 
+    pub fn ares_launch_count(&self) -> i32 {
+        self.ares_launch_count
+    }
+
     pub fn charge_start_tick(&self) -> i32 {
         self.charge_start_tick
     }

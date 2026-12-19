@@ -255,6 +255,18 @@ fn main() -> Result<()> {
         .tick()
         .checked_sub(start)
         .ok_or_else(|| anyhow::anyhow!("scenario clock went backwards"))?;
+    let sim = scene.sim();
+    let mut launches = std::collections::BTreeMap::new();
+    for (owner, weapons) in sim.super_weapons() {
+        for (kind, instance) in weapons {
+            if instance.ares_launch_count() > 0 {
+                launches
+                    .entry(sim.interner().resolve(*owner))
+                    .or_insert_with(std::collections::BTreeMap::new)
+                    .insert(sim.interner().resolve(*kind), instance.ares_launch_count());
+            }
+        }
+    }
     let rules = &scene.runtime.resources.rules;
     println!(
         "{}",
@@ -266,7 +278,7 @@ fn main() -> Result<()> {
             "frames":committed, "lockstep":hashes, "outcome":format!("{:?}",scene.sim().session().outcome_request()),
             "defeated":scene.sim().local_player_defeated(),
             "globals":scene.sim().global_variables().iter().enumerate().filter_map(|(i,v)|v.then_some(i)).collect::<Vec<_>>(),
-            "local_trigger_effects":effect_count, "first_messages":messages,
+            "ares_launches":launches, "local_trigger_effects":effect_count, "first_messages":messages,
             "mode_trigger":scene.map.ini.section_or_empty("Triggers").is_present("MODEINT1"),
         })
     );

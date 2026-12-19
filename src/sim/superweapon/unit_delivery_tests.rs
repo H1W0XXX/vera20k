@@ -403,3 +403,94 @@ fn superweapon_money_delivery_settles_once_at_enqueue_and_survives_save_and_prov
         }
     }
 }
+
+fn waypoint_action(sim: &mut Simulation, rules: &RuleSet, args: &str) -> bool {
+    let ini = IniFile::from_str(&format!("[Actions]\nA=1,506,0,0,{args},0,A\n"));
+    let entry = crate::map::actions::parse_actions(&ini)["A"].entries()[0].clone();
+    let action =
+        crate::sim::trigger_runtime::RuntimeDefinitions::default().resolve_action_for_test(entry);
+    sim.apply_live_trigger_action_for_test(
+        &action,
+        None,
+        None,
+        &mut Vec::new(),
+        rules,
+        None,
+        &mut FrameEffects::default(),
+    )
+}
+
+#[test]
+fn phobos_waypoint_launch_preserves_recharge_and_delivers_without_grant() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let mut rules = rules("");
+    rules.set_phobos_for_test(true);
+    let mut sim = world(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let sw = sim.interner.get("Delivery").unwrap();
+    sim.session
+        .start_slot_houses_mut_for_test()
+        .insert(4, owner);
+    sim.session
+        .install_waypoints(&crate::map::waypoints::parse_waypoints(&IniFile::from_str(
+            "[Waypoints]\n0=12014\n713=10012\n",
+        )));
+    let instance = sim.super_weapons.instance_mut(&owner, &sw).unwrap();
+    instance.charge_start_tick = 17;
+    instance.charge_duration = 210;
+    assert!(!instance.is_active());
+    for args in ["0,4479,713", "0,1,713"] {
+        assert!(waypoint_action(&mut sim, &rules, args));
+        let instance = &sim.super_weapons[&owner][&sw];
+        assert_eq!(
+            (instance.charge_start_tick(), instance.charge_duration()),
+            (17, 210)
+        );
+        assert!(!instance.is_ready() && !instance.is_active());
+    }
+    assert_eq!(sim.super_weapons[&owner][&sw].ares_launch_count(), 2);
+    assert_eq!(sim.unit_deliveries.pending.len(), 2);
+    for delivery in &sim.unit_deliveries.pending {
+        assert_eq!((delivery.owner, delivery.cell), (owner, (12, 10)));
+    }
+    sim.session.set_binary_frame_for_test(20);
+    tick(&mut sim, &rules, None, &mut FrameEffects::default());
+    assert_eq!(payloads(&sim, "MTNK").len(), 2);
+}
+
+#[test]
+fn phobos_waypoint_launch_rejects_bad_targets_and_respects_the_game_switch() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let mut rules = rules("");
+    rules.set_phobos_for_test(false);
+    let mut sim = world(&rules);
+    sim.session
+        .install_waypoints(&crate::map::waypoints::parse_waypoints(&IniFile::from_str(
+            "[Waypoints]\n14=10012\n15=400400\n",
+        )));
+    assert!(!waypoint_action(&mut sim, &rules, "0,0,14"));
+    rules.set_phobos_for_test(true);
+    for args in [
+        "0,0,15",
+        "0,0,713",
+        "0,0,-1",
+        "-1,0,14",
+        "9999,0,14",
+        "0,4479,14",
+        "0,-4,14",
+        "bad,0,14",
+    ] {
+        assert!(waypoint_action(&mut sim, &rules, args));
+    }
+    assert!(sim.unit_deliveries.pending.is_empty());
+    assert!(waypoint_action(&mut sim, &rules, "0,-2,14"));
+    assert!(waypoint_action(&mut sim, &rules, "0,-3,14"));
+    assert_eq!(
+        sim.unit_deliveries.pending[0].owner,
+        sim.interner.get("Neutral").unwrap()
+    );
+    assert_eq!(
+        sim.unit_deliveries.pending[1].owner,
+        sim.interner.get("Americans").unwrap()
+    );
+}

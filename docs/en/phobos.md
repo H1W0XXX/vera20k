@@ -323,3 +323,33 @@ VERA's include and inheritance traversal also adapts ra2-mono's `IniFile`;
 see [INI directives](ini-directives.md#source-mapping).
 
 简体中文：[扩展支持与原作者](../zh-CN/credits.md)。
+
+## Trigger action 506 — fire a superweapon at a waypoint
+
+With Phobos enabled, a map can launch a superweapon from the selected
+house at a numbered waypoint. For example, this action launches the first
+superweapon in the loaded type array from the house at start 5, targeting
+waypoint 14.
+
+```ini
+[Actions]
+STRIKE=1,506,0,0,0,4479,14,0,A
+```
+
+The three consecutive arguments are the zero-based superweapon index,
+the house selector and the numeric waypoint. The final letter is unused
+by this action. The house can be a country index, a player start
+(4475–4482), a random undefeated non-neutral player (-1), the first
+neutral house (-2), or a random undefeated human (-3). Random selection
+excludes observers and uses the shared scenario RNG.
+
+The action uses the house's existing superweapon instance directly.
+No prior grant or full charge is required. Launch effects and shot history
+persist, and the old recharge timer is restored after reset. A missing
+instance, invalid index, unset waypoint or target outside the playable
+area has no effect. The available effects depend on the engine's support
+for the superweapon type, including the Ares switch for UnitDelivery.
+
+See the [Phobos mapping guide](https://phobos.readthedocs.io/en/latest/AI-Scripting-and-Mapping.html)
+and [TActionExt](https://github.com/Phobos-developers/Phobos/blob/develop/src/Ext/TAction/Body.cpp)
+for the action format and launch sequence.
