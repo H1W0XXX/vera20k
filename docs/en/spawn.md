@@ -273,6 +273,34 @@ the theaters whose matches it changes; an empty list for a folder whose art keep
 game's facts. A map's own Rules can read more art, which a room's start probe names. In the
 browser, `probe_art()` returns the same JSON text.
 
+## Offline client co-op and challenge maps
+
+For an installed client mod with a co-op catalog, start `vera20k --mod NAME -SPAWN`
+from a folder containing a UTF-8 `spawn.ini`. Choose the path relative to the
+active mod and an exact mode listed for that map. For example, with a compatible
+MO 3.3.6 installation, the following starts the first challenge.
+
+```ini
+[Settings]
+Scenario=MapsMO/Challenge/c_freedom.map
+ClientCoopMode=Challenge Medium
+GameSpeed=2
+Seed=24301
+```
+
+The catalog supplies forced options, allied and enemy computers, map code
+and starting positions. The human roster uses the minimum player count.
+The local player controls the first human seat. Other human seats remain
+idle. A mission that requires commands from several players may stall.
+Use `ClientCoopCountries=6,8,7` on a three-seat map that permits those
+zero-based country indices when its briefing requires that order.
+
+This mode is offline. Omit `[Relay]`, `GameMode`, `AIPlayers` and
+`IsSinglePlayer`. For a solo campaign use the ordinary campaign
+`IsSinglePlayer=Yes` and `Scenario` keys instead. The co-op path uses
+the [scenario driver's](../../src/play_cli/README.md) roster and map
+code reader. It does not accept launcher-specific object replacements.
+
 ## Shared starts
 
 In any mode, Cooperative too, two or more playing humans may write the same explicit

@@ -185,6 +185,12 @@ impl std::error::Error for RulesMismatch {}
 
 #[derive(Debug)]
 pub enum SpawnGame {
+    /// Offline external client map. The active mod owns its mode and roster.
+    ClientCoop {
+        scenario: String,
+        mode: String,
+        countries: Option<String>,
+    },
     Skirmish(Box<SkirmishLaunchSession>),
     Campaign(CampaignSpawn),
     Network(Box<NetworkSpawn>),
@@ -436,6 +442,8 @@ impl SpawnRequest {
             relay.room = Some(room);
         }
         match &mut request.game {
+            // Catalog maps resolve beneath the chosen mod, never beside spawn.ini.
+            SpawnGame::ClientCoop { .. } => {}
             SpawnGame::Skirmish(session) => resolve_client_map(directory, session, None)?,
             SpawnGame::Network(network) => {
                 let room_map = match &network.transport {
@@ -537,6 +545,9 @@ impl SpawnRequest {
     /// (`ProcessAssets::reads_ares_way`).
     pub fn check_country_limits(&self, ares: bool) -> Result<()> {
         let session = match &self.game {
+            SpawnGame::ClientCoop { .. } => {
+                bail!("resolve the client roster before checking countries")
+            }
             SpawnGame::Skirmish(session) => &**session,
             SpawnGame::Network(network) => &network.session,
             SpawnGame::Campaign(campaign) => {
@@ -636,7 +647,30 @@ impl SpawnRequest {
             !scenario.is_empty(),
             "[Settings] Scenario must not be empty"
         );
-        let game = if boolean(settings, "IsSinglePlayer", false)? {
+        let game = if settings.is_present("ClientCoopMode") {
+            ensure!(
+                !multiplayer && !boolean(settings, "IsSinglePlayer", false)?,
+                "ClientCoopMode requires an offline co-op launch"
+            );
+            ensure!(
+                settings.is_present("Scenario") && crate::map::source::is_logical_name(&scenario),
+                "ClientCoopMode requires a relative catalog map name"
+            );
+            ensure!(
+                !settings.is_present("GameMode") && !settings.is_present("AIPlayers"),
+                "ClientCoopMode owns the game mode and computer seats"
+            );
+            let mode = self::text(settings, "ClientCoopMode")?;
+            let countries = settings
+                .is_present("ClientCoopCountries")
+                .then(|| self::text(settings, "ClientCoopCountries"))
+                .transpose()?;
+            SpawnGame::ClientCoop {
+                scenario,
+                mode,
+                countries,
+            }
+        } else if boolean(settings, "IsSinglePlayer", false)? {
             ensure!(!multiplayer, "multiplayer campaigns are unsupported");
             ensure!(
                 expected.rules_digest.is_none() && expected.map_digest.is_none(),

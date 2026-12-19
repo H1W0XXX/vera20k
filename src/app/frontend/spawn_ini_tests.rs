@@ -932,3 +932,45 @@ fn a_preview_reads_the_launch_without_its_transport() {
         SpawnRequest::read_preview(&directory.path().join("room-preview.ini")).unwrap_err();
     assert!(format!("{refused:#}").contains("cannot play [Relay] Room"));
 }
+
+#[test]
+fn client_coop_admits_only_relative_offline_scenarios() {
+    let settings = "[Settings]\nScenario=MapsMO/Mission/coop_test.map\nClientCoopMode=Mission Hard\nClientCoopCountries=6,8,7\n";
+    let request = SpawnRequest::parse(settings)
+        .unwrap()
+        .admit_loaded_modes(&[])
+        .unwrap();
+    let SpawnGame::ClientCoop {
+        scenario,
+        mode,
+        countries,
+    } = request.game
+    else {
+        panic!("expected catalog launch");
+    };
+    assert_eq!(scenario, "MapsMO/Mission/coop_test.map");
+    assert_eq!(mode, "Mission Hard");
+    assert_eq!(countries.as_deref(), Some("6,8,7"));
+    for option in [
+        "IsSinglePlayer=yes",
+        "PlayerCount=2\nSeed=1",
+        "GameMode=1",
+        "AIPlayers=1",
+        "[Relay]\nRoom=game.ini",
+    ] {
+        assert!(
+            SpawnRequest::parse(&format!("{settings}{option}\n")).is_err(),
+            "{option}"
+        );
+    }
+    for path in [
+        "../test.map",
+        "C:/test.map",
+        "/test.map",
+        "Maps/../test.map",
+    ] {
+        assert!(
+            SpawnRequest::parse(&settings.replace("MapsMO/Mission/coop_test.map", path)).is_err()
+        );
+    }
+}

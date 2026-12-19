@@ -1259,6 +1259,19 @@ impl MapLoadInitial {
         &self.map_data.header.theater
     }
 
+    pub(crate) fn with_client_code(
+        mut self,
+        files: &[crate::rules::ini_parser::IniFile],
+    ) -> Result<Self> {
+        self.map_data = self.map_data.with_additions(files)?;
+        log::info!(
+            "Client co-op map: {} code files, {} triggers",
+            files.len(),
+            self.map_data.ini.section_or_empty("Triggers").entry_count()
+        );
+        Ok(self)
+    }
+
     pub(crate) fn map_data(&self) -> &MapFile {
         &self.map_data
     }

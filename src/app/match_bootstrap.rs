@@ -606,6 +606,9 @@ pub enum LoadingStartup {
     Campaign(PreparedCampaignStartup),
     Accepted(PreparedMatchStartup),
     UnverifiedLegacy {
+        /// Some, including an empty list, selects authored co-op starts.
+        /// Only the admitted client catalog supplies these code files.
+        client_code: Option<Vec<std::path::PathBuf>>,
         session: SkirmishLaunchSession,
         seed: MatchSeed,
     },
@@ -1671,6 +1674,7 @@ mod tests {
         assert!(
             LoadingStartup::UnverifiedLegacy {
                 session: explicit_session(),
+                client_code: None,
                 seed,
             }
             .allows_player_copilot()

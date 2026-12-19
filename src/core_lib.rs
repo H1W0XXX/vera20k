@@ -31,6 +31,7 @@ mod training;
 #[cfg(vera20k_pgo_train)]
 pub use training::run as run_pgo_training;
 
+pub mod client_coop;
 pub use vera20k_headless::headless_scenario;
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_map::retail_battle_fixture;

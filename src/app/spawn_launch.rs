@@ -488,6 +488,35 @@ impl App {
         );
         request.check_room_read()?;
         let mut request = request.admit_loaded_modes(state.maps.modes())?;
+        // Resolve only after the selected mod has opened. Do not infer
+        // opponents or map code from a loose spawnmap.ini.
+        let client_code = if let SpawnGame::ClientCoop {
+            scenario,
+            mode,
+            countries,
+        } = &request.game
+        {
+            let root = state
+                .process_assets
+                .manager()
+                .and_then(|a| a.mod_dir())
+                .context("ClientCoopMode requires an active client mod")?;
+            let setup = crate::assets::client_install::coop::ClientCoop::read(root, scenario, mode)
+                .map_err(anyhow::Error::msg)?;
+            let path = setup.map.to_str().context("non-UTF8 client map path")?;
+            let mut session =
+                vera20k_core::client_coop::session(path, &setup, countries.as_deref())?;
+            session.options.game_speed = request.game_speed;
+            log::info!(
+                "Client co-op: {scenario}, {mode}, humans={}, computers={}",
+                session.humans.len(),
+                session.opponents.len()
+            );
+            request.game = SpawnGame::Skirmish(Box::new(session));
+            Some(setup.code)
+        } else {
+            None
+        };
         request.check_country_limits(state.process_assets.reads_ares_way())?;
         if let SpawnGame::Network(network) = &mut request.game {
             // VERA: a room's rules are its host's, which `[Relay] Room`
@@ -576,6 +605,7 @@ impl App {
         state.frontend.chrome.set_first_paint_slide(None);
         let mut clock = SpawnSeedClock { seed: request.seed };
         match request.game {
+            SpawnGame::ClientCoop { .. } => anyhow::bail!("client roster not resolved"),
             SpawnGame::Skirmish(session) => {
                 crate::app::frontend::skirmish_session::prepare_external_skirmish_countries(
                     &mut state.process_assets,
@@ -584,10 +614,24 @@ impl App {
                 log::info!(
                     "Spawn offline skirmish: scenario={:?}, players={}, seed={:?}",
                     session.selected_map_file,
-                    1 + session.opponents.len(),
+                    session.humans.len() + session.opponents.len(),
                     request.seed
                 );
-                Self::start_skirmish_session(state, *session, &mut clock)?;
+                if let Some(code) = client_code {
+                    let seed = crate::app::match_bootstrap::read_match_seed(&mut clock);
+                    let loading = crate::app::loading::pump::LoadingRequest::client_coop(
+                        *session, seed, code,
+                    );
+                    state
+                        .frontend
+                        .chrome
+                        .set_shell_route(crate::app::shell_route::ShellRoute::Skirmish);
+                    state.shell_art.clear_map_preview();
+                    crate::app::loading::pump::begin_loading(state, loading);
+                    state.match_state.input.set_zoom_immediate(1.0);
+                } else {
+                    Self::start_skirmish_session(state, *session, &mut clock)?;
+                }
             }
             SpawnGame::Campaign(campaign) => {
                 state.process_assets.refresh_empty_campaigns_if_available();
@@ -680,6 +724,7 @@ impl App {
             SpawnGame::Skirmish(session) => Some(&**session),
             SpawnGame::Network(network) => Some(&network.session),
             SpawnGame::Campaign(_) => None,
+            SpawnGame::ClientCoop { .. } => anyhow::bail!("client roster not resolved"),
         };
         let map = session.and_then(|session| session.selected_map_file.as_deref());
         // A room's digest covers its official rules, which are not in yet.

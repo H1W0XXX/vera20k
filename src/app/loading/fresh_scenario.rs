@@ -185,7 +185,7 @@ impl FreshScenarioLoadContextDescriptor {
                 seed.value,
                 FreshStartupProvenance::Replay,
             ),
-            LoadingStartup::UnverifiedLegacy { session, seed } => (
+            LoadingStartup::UnverifiedLegacy { session, seed, .. } => (
                 resolve(session)?,
                 seed.value,
                 FreshStartupProvenance::ResolvedLegacy,
@@ -201,6 +201,15 @@ impl FreshScenarioLoadContextDescriptor {
             && prepared.wol_start().quick_coop
         {
             launch = launch.with_quick_coop_starts();
+        }
+        if matches!(
+            startup,
+            LoadingStartup::UnverifiedLegacy {
+                client_code: Some(_),
+                ..
+            }
+        ) {
+            launch = launch.with_external_coop_starts();
         }
         let session = launch.session();
         let selected_map = session
@@ -397,7 +406,7 @@ impl FreshScenarioLoadContextDescriptor {
                 }
                 (FreshStartupProvenance::Replay, seed.value, launch.session())
             }
-            LoadingStartup::UnverifiedLegacy { session, seed } => {
+            LoadingStartup::UnverifiedLegacy { session, seed, .. } => {
                 (FreshStartupProvenance::ResolvedLegacy, seed.value, session)
             }
             LoadingStartup::Generic { .. } => {

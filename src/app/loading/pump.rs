@@ -325,13 +325,30 @@ impl LoadingRequest {
         }
     }
 
-    pub(crate) fn unverified_legacy_skirmish(
-        skirmish_launch_session: SkirmishLaunchSession,
+    pub(crate) fn client_coop(
+        session: SkirmishLaunchSession,
         seed: crate::app::match_bootstrap::MatchSeed,
+        code: Vec<std::path::PathBuf>,
+    ) -> Self {
+        Self::offline_session(session, seed, Some(code))
+    }
+
+    pub(crate) fn unverified_legacy_skirmish(
+        session: SkirmishLaunchSession,
+        seed: crate::app::match_bootstrap::MatchSeed,
+    ) -> Self {
+        Self::offline_session(session, seed, None)
+    }
+
+    fn offline_session(
+        session: SkirmishLaunchSession,
+        seed: crate::app::match_bootstrap::MatchSeed,
+        client_code: Option<Vec<std::path::PathBuf>>,
     ) -> Self {
         Self {
             startup: LoadingStartup::UnverifiedLegacy {
-                session: skirmish_launch_session,
+                session,
+                client_code,
                 seed,
             },
             accepted_rmg_start_staging: None,
@@ -456,7 +473,17 @@ impl LoadingRequest {
         // The client applies the code for its mode to the map it launches.
         // The native mode object and the normal Rules layers still own their
         // separate setup. Only the imported catalog's own maps take this code.
-        if self.startup().session_mode()
+        if let LoadingStartup::UnverifiedLegacy {
+            client_code: Some(paths),
+            ..
+        } = self.startup()
+        {
+            let files = paths
+                .iter()
+                .map(|path| vera20k_core::client_coop::map_code(path))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            loaded = loaded.with_client_code(&files)?;
+        } else if self.startup().session_mode()
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
             && let Some(additions) = crate::app::mod_additions::MapAdditions::client_mode(

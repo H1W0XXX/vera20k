@@ -10,12 +10,11 @@ use vera20k_core::{
         client_install::coop::ClientCoop,
         mod_definition::ModDefinition,
     },
+    client_coop::map_code,
     headless_scenario::{self, SelectedScenario},
     rules::ini_parser::IniFile,
     sim::scenario_bootstrap::MatchLaunchDescriptor,
-    skirmish_launch::{
-        AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam, SkirmishLaunchSession,
-    },
+    skirmish_launch::{AiDifficulty, LaunchCountry, SkirmishLaunchSession},
     util::mod_package::ModFolder,
 };
 
@@ -365,105 +364,15 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Resolve human countries, colours and available starts for all co-op modes.
 fn coop_session(map: &str, setup: &ClientCoop) -> Result<SkirmishLaunchSession> {
-    let difficulty = match setup.difficulty {
-        0 => AiDifficulty::Hard,
-        1 => AiDifficulty::Normal,
-        _ => AiDifficulty::Easy,
-    };
-    let country = |index: u8| LaunchCountry::from_country_index(u32::from(index));
-    let enemies: Vec<_> = setup
-        .opponents
-        .iter()
-        .map(|seat| (country(seat.country), difficulty))
-        .collect();
-    let mut session = headless_scenario::battle_session(map, &enemies);
-    session.mode.override_file.clear();
-    // Co-op allies may deliberately share the player's color. The catalog
-    // specifies the excluded player colors separately from the AI roster.
-    let mut colors = setup
-        .colors
-        .iter()
-        .copied()
-        .filter(|c| !setup.excluded_colors.contains(c));
-    let countries: Vec<_> = (0..setup.side_count)
-        .filter(|c| !setup.excluded_countries.contains(c))
-        .collect();
-    ensure!(!countries.is_empty(), "No eligible player countries");
-    // Scripted house checks can depend on seat order even when the
-    // catalog allows all permutations. Use the same roster for every peer.
-    let countries = match std::env::var("VERA_COOP_COUNTRIES") {
-        Ok(order) => {
-            let selected = order
-                .split(',')
-                .map(|id| id.trim().parse::<u8>())
-                .collect::<Result<Vec<_>, _>>()?;
-            ensure!(
-                selected.len() == usize::from(setup.players),
-                "VERA_COOP_COUNTRIES requires {} human seats",
-                setup.players
-            );
-            for id in &selected {
-                ensure!(countries.contains(id), "Country {id} unavailable on {map}");
-            }
-            selected
-        }
-        Err(std::env::VarError::NotPresent) => countries,
-        Err(err) => return Err(err.into()),
-    };
-    let mut starts = (0..8).filter(|s| !setup.opponents.iter().any(|seat| seat.start == *s));
-    let template = session.humans.remove(0);
-    for index in 0..setup.players {
-        let mut human = template.clone();
-        human.name = format!("Player{}", index + 1);
-        human.raw_slot_index = Some(index);
-        human.slot.country = country(countries[usize::from(index) % countries.len()]);
-        human.slot.color_index = colors
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("No eligible player color"))?;
-        human.slot.team = LaunchTeam::Team(0);
-        human.slot.start_position = LaunchStartPosition::Position(
-            starts
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("No free start"))?,
-        );
-        session.humans.push(human);
-    }
-    for (i, (ai, seat)) in session
-        .opponents
-        .iter_mut()
-        .zip(&setup.opponents)
-        .enumerate()
-    {
-        ai.raw_slot_index = setup.players + i as u8;
-        ai.team = LaunchTeam::Team(u8::from(!seat.allied));
-        ai.start_position = LaunchStartPosition::Position(seat.start);
-        ai.color_index = seat.color;
-    }
-    let o = &mut session.options;
-    o.unit_count = setup.unit_count.unwrap_or(o.unit_count);
-    o.starting_credits = setup.credits.unwrap_or(o.starting_credits);
-    o.tech_level = setup.tech_level.unwrap_or(o.tech_level);
-    o.short_game = setup.short_game.unwrap_or(o.short_game);
-    o.crates = setup.crates.unwrap_or(o.crates);
-    o.mcv_redeploy = setup.redeploy.unwrap_or(o.mcv_redeploy);
-    o.build_off_ally = setup.build_off_ally.unwrap_or(o.build_off_ally);
-    Ok(session)
-}
-
-fn map_code(path: &Path) -> Result<IniFile> {
-    let mut bytes = vera20k_core::util::content_crypt::read_bounded(path, 4 * 1024 * 1024)?;
-    bytes.push(b'\n');
-    let ini = IniFile::from_bytes(&bytes)?;
-    for section in ini.section_names() {
-        ensure!(
-            !section.to_ascii_lowercase().starts_with("replacemap")
-                && !section.eq_ignore_ascii_case("GameModeIncludes"),
-            "Unsupported map code section {section}"
-        );
-    }
-    Ok(ini)
+    let order = std::env::var_os("VERA_COOP_COUNTRIES")
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid country list"))
+        })
+        .transpose()?;
+    vera20k_core::client_coop::session(map, setup, order.as_deref())
 }
 
 fn trace_houses(sim: &vera20k_core::sim::world::Simulation) {
