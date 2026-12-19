@@ -168,6 +168,14 @@ fn main() -> Result<()> {
     };
     let mut scene = headless_scenario::load_selected(retail, map, seed, &mut assets, scenario)
         .map_err(anyhow::Error::msg)?;
+    #[cfg(feature = "dev-overlays")]
+    if let Ok(names) = std::env::var("VERA_TRACE_SECTIONS") {
+        for section in names.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            for (key, value) in scene.map.ini.section_or_empty(section).raw_entries() {
+                eprintln!("row {}", serde_json::json!([section, key, value]));
+            }
+        }
+    }
     let Some(frames) = frames else {
         use vera20k_core::play_cli::{
             Session,
@@ -241,6 +249,8 @@ fn main() -> Result<()> {
         if trace_triggers {
             scene.runtime.simulation.record_trigger_springs(true);
         }
+        #[cfg(feature = "dev-overlays")]
+        let trace_actor = std::env::var("VERA_TRACE_ACTOR").ok();
         for i in 0..frames {
             use vera20k_core::sim::{
                 trigger_runtime::TriggerEffect,
@@ -269,6 +279,12 @@ fn main() -> Result<()> {
                     }
                     eprintln!("spring {record}");
                 }
+            }
+            #[cfg(feature = "dev-overlays")]
+            if let Some(kind) = &trace_actor
+                && i % 15 == 0
+            {
+                trace_actor_teams(scene.sim(), &scene.map.ini, kind);
             }
             effect_count += step.trigger_effects.len();
             for effect in step.trigger_effects {
@@ -474,6 +490,44 @@ fn trace_houses(sim: &vera20k_core::sim::world::Simulation) {
             house.is_human(),
             house.is_defeated(),
             types
+        );
+    }
+}
+
+/// Follow an objective unit and the actors targeting it during a scripted mission.
+#[cfg(feature = "dev-overlays")]
+fn trace_actor_teams(sim: &vera20k_core::sim::world::Simulation, ini: &IniFile, kind: &str) {
+    let names = sim.interner();
+    let roster = sim.team_script_vm();
+    let entities = sim.entities();
+    let watched = entities
+        .iter_with_hot()
+        .filter(|(_, e, h)| h.is_alive() && names.resolve(e.type_ref()).eq_ignore_ascii_case(kind))
+        .map(|(id, _, _)| id)
+        .collect::<Vec<_>>();
+    for (id, e, hot) in entities.iter_with_hot() {
+        let target = entities.attack_target_of(id).and_then(|t| t.object_id());
+        if !watched.contains(&id) && !target.is_some_and(|t| watched.contains(&t)) {
+            continue;
+        }
+        let team = roster.team_of(id).and_then(|t| roster.team(t)).map(|t| {
+            let script = names.resolve(t.script_id());
+            let line = t.cursor();
+            serde_json::json!({
+                "id":t.id(), "type":t.team_type_id().map(|k| names.resolve(k)),
+                "script":script, "line":line,
+                "order":ini.section_or_empty(script).raw_value(&line.to_string()),
+                "formed":t.formed(),"suspended":t.is_suspended(),"members":t.members().collect::<Vec<_>>()
+            })
+        });
+        eprintln!(
+            "actor {}",
+            serde_json::json!({
+                "tick":sim.session().tick(), "id":id, "type":names.resolve(e.type_ref()),
+                "owner":names.resolve(e.owner()), "cell":[e.position.rx(), e.position.ry()],
+                "hp":hot.health().current(),"mission":format!("{:?}",entities.current_mission(id)),
+                "target":target, "team":team,
+            })
         );
     }
 }

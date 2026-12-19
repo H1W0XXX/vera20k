@@ -200,3 +200,8 @@ the resulting simulation state too. The ordinary build omits this recorder.
 
 The dev trigger trace includes the authored Triggers, Events and Actions rows
 when available. The simulation still uses its parsed trigger records.
+
+With dev overlays, `VERA_TRACE_ACTOR` names an object type. Every 15
+simulation frames the checker shows its position, health, attackers and
+live team script line. `VERA_TRACE_SECTIONS` takes comma-separated section
+names to inspect the authored map orders alongside that trace.
