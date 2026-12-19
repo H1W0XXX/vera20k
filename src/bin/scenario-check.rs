@@ -13,7 +13,7 @@ use vera20k_core::{
     client_coop::map_code,
     headless_scenario::{self, SelectedScenario},
     rules::ini_parser::IniFile,
-    sim::scenario_bootstrap::MatchLaunchDescriptor,
+    sim::{scenario_bootstrap::MatchLaunchDescriptor, world::Simulation},
     skirmish_launch::{AiDifficulty, LaunchCountry, SkirmishLaunchSession},
     util::mod_package::ModFolder,
 };
@@ -170,7 +170,9 @@ fn main() -> Result<()> {
             let mut launch = MatchLaunchDescriptor::from_resolved(session)
                 .map_err(anyhow::Error::msg)?
                 .with_external_coop_starts();
-            if live {
+            // Replay the same timing settings as a live peer, including before
+            // House construction. Only the command transport differs.
+            if peer.is_some() {
                 launch.set_network_start(
                     vera20k_core::sim::scenario_bootstrap::MatchNetworkStart {
                         max_ahead_frames: Some(loopback::AHEAD),
@@ -228,9 +230,10 @@ fn main() -> Result<()> {
         let mut stdout = std::io::stdout().lock();
         protocol::write_event(&mut stdout, &ready).map_err(anyhow::Error::msg)?;
         drop(ready);
-        return match protocol::run(&mut session, std::io::stdin().lock(), stdout)
-            .map_err(anyhow::Error::msg)?
-        {
+        let outcome = protocol::run(&mut session, std::io::stdin().lock(), stdout)
+            .map_err(anyhow::Error::msg)?;
+        trace_final(session.sim());
+        return match outcome {
             Outcome::Finished => Ok(()),
             Outcome::Failed(error) => Err(anyhow::Error::msg(error)),
         };
@@ -338,17 +341,8 @@ fn main() -> Result<()> {
         .checked_sub(start)
         .ok_or_else(|| anyhow::anyhow!("scenario clock went backwards"))?;
     let sim = scene.sim();
-    let mut launches = std::collections::BTreeMap::new();
-    for (owner, weapons) in sim.super_weapons() {
-        for (kind, instance) in weapons {
-            if instance.ares_launch_count() > 0 {
-                launches
-                    .entry(sim.interner().resolve(*owner))
-                    .or_insert_with(std::collections::BTreeMap::new)
-                    .insert(sim.interner().resolve(*kind), instance.ares_launch_count());
-            }
-        }
-    }
+    trace_final(sim);
+    let launches = launch_counts(sim);
     let rules = &scene.runtime.resources.rules;
     let options = sim.session().game_options();
     let mut checked_types = std::collections::BTreeMap::new();
@@ -385,6 +379,37 @@ fn main() -> Result<()> {
         "only {committed}/{frames} frames advanced"
     );
     Ok(())
+}
+
+fn launch_counts(
+    sim: &Simulation,
+) -> std::collections::BTreeMap<&str, std::collections::BTreeMap<&str, i32>> {
+    let mut launches = std::collections::BTreeMap::new();
+    for (owner, weapons) in sim.super_weapons() {
+        for (kind, instance) in weapons {
+            if instance.ares_launch_count() > 0 {
+                launches
+                    .entry(sim.interner().resolve(*owner))
+                    .or_insert_with(std::collections::BTreeMap::new)
+                    .insert(sim.interner().resolve(*kind), instance.ares_launch_count());
+            }
+        }
+    }
+    launches
+}
+
+fn trace_final(sim: &Simulation) {
+    if std::env::var_os("VERA_TRACE_FINAL_STATE").is_none() {
+        return;
+    }
+    eprintln!(
+        "final {}",
+        serde_json::json!({
+            "tick": sim.session().tick(),
+            "ares_launches": launch_counts(sim),
+            "owners": sim.state_hash_owners().as_slice(),
+        })
+    );
 }
 
 fn coop_session(map: &str, setup: &ClientCoop) -> Result<SkirmishLaunchSession> {

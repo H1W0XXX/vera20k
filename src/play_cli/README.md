@@ -167,7 +167,8 @@ Use `play` instead of a frame count for the local line protocol above.
 
 For a deterministic replay check, run the same co-op map in separate
 processes with `lan:0:MODE` and `lan:1:MODE` and compare the `lockstep`
-arrays. Each seat must exist. These runs use an empty command stream and
+arrays. Each seat must exist. The replay uses the same initial network
+timing as a live peer. These runs use an empty command stream and
 the replay network boundary. They do not connect peers or test a transport.
 
 Use `udp:MODE` with a frame count to exercise the LAN gameplay transport on
@@ -211,6 +212,14 @@ receives the same synchronized records. A `queued` response acknowledges
 submission only. Set `VERA_TRACE_COMMANDS` for receiver results on stderr.
 Compare observations at the same tick using `state_hash`. Units, contacts
 and mission messages may be specific to the local house.
+
+Set `VERA_TRACE_FINAL_STATE=1` on the scenario checker for one `final`
+JSON line on stderr at the end of a play session or frame-count run
+(except `udp:`). It reports the tick, per-house superweapon launch
+counters and state hash components. Compare the same tick across peers.
+The interner is diagnostic only and is outside the state hash. A
+replay has no live packets, so compare its components separately from
+peer checks. The JSON Lines control protocol on stdout is unchanged.
 
 The solo campaign supports `mission:easy`, `mission:normal` and
 `mission:hard`. Plain `mission` starts at normal difficulty. For these

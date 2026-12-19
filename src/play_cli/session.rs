@@ -187,7 +187,8 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn sim(&self) -> &Simulation {
+    /// Read the committed simulation for in-process scenario diagnostics.
+    pub fn sim(&self) -> &Simulation {
         &self.runtime.simulation
     }
 
