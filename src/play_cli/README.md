@@ -42,6 +42,7 @@ JSON object per line on standard input, then read one flushed response on
 standard output. Blank lines are ignored. Each request can occupy at most
 64 KiB including the newline. Startup and I/O errors go to standard error.
 
+The local unit list omits unselectable objects, including scripted placeholders.
 An agent can look up its MCV in `observation.units`, use the returned `id` in
 an order, then step the match and examine the resulting roster. The example
 ID below is a placeholder and depends on the map and seed.

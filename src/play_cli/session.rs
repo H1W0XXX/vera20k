@@ -231,6 +231,13 @@ impl Session {
         }
         let control = sim.control_projection();
         for &id in order.actors() {
+            // Scripted co-op placeholders can be alive and owned by the local
+            // house but have Selectable=no. Direct IDs must not bypass picking.
+            if sim.entities().get(id).is_some()
+                && !sim.object_is_selectable(id, &self.runtime.resources.rules)
+            {
+                return Err(format!("object {id} cannot be selected"));
+            }
             if !sim.entities().get_with_hot(id).is_some_and(|(actor, hot)| {
                 let status = hot.status();
                 control.can_order(actor.owner())
@@ -562,6 +569,9 @@ impl Session {
             }
             let (x, y) = (entity.position.rx(), entity.position.ry());
             let rows = if control.can_order(entity.owner()) {
+                if !sim.object_is_selectable(id, &self.runtime.resources.rules) {
+                    continue;
+                }
                 &mut units
             } else if sim.fog().is_cell_visible(self.house, x, y) {
                 &mut contacts
