@@ -963,6 +963,26 @@ pub fn encode_place_building_record(
     )
 }
 
+impl Simulation {
+    /// Issue the same completed-mobile placement event as the sidebar.
+    pub fn encode_place_mobile_record(
+        &self,
+        owner: InternedId,
+        category: production::ProductionCategory,
+        rules: &RuleSet,
+    ) -> Option<CommandRecord> {
+        encode_place_mobile_record(
+            &self.interner,
+            &self.production,
+            &self.session,
+            &self.houses,
+            owner,
+            category,
+            rules,
+        )
+    }
+}
+
 /// StripAI6A8EE8 snapshots the complete object's RTTI/Naval, but writes
 /// index-1 and B07DD8's Cell(0,0), initialized by6A4BC0. The receiver
 /// looks up the later held head; (-1,-1) is accepted but not issued here.

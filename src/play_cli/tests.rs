@@ -375,3 +375,11 @@ fn secondary_campaign_house_is_controllable_but_another_multiplayer_seat_is_not(
         }
     }
 }
+
+#[test]
+fn offline_session_rejects_network_attachment() {
+    let mut game = session();
+    let boundary = crate::sim::command_queue::FrameChecksumState::default();
+    assert!(game.attach_network(boundary).is_err());
+    assert!(matches!(game.handle(Request::State), Event::State { .. }));
+}

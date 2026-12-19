@@ -1,4 +1,4 @@
-//! Run the selected co-op seats together using real UDP on localhost.
+//! Live UDP for a single co-op participant or all seats on localhost.
 use anyhow::{Context, Result, ensure};
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
@@ -24,7 +24,7 @@ use vera20k_net::net::{
 
 pub(super) const AHEAD: i32 = 10;
 
-struct Peer {
+pub(super) struct Peer {
     live: LiveCommandSession,
     checksums: FrameChecksumState,
     started: Instant,
@@ -62,13 +62,12 @@ impl NetworkCommandBoundary for Peer {
     }
 }
 
-fn bind() -> Result<LanUdpTransport> {
-    let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+fn bind(addr: SocketAddrV4) -> Result<LanUdpTransport> {
     let (timing, _) = RetryTiming::lan_gameplay(|| 0);
     Ok(LanUdpTransport::bind(
         UdpBindConfig {
             primary: addr,
-            alternate: addr,
+            alternate: SocketAddrV4::new(*addr.ip(), 0),
         },
         LanConnections::new(LanConnectionConfig::default(), timing),
     )?)
@@ -88,47 +87,16 @@ pub(super) fn run(mut scenes: Vec<HeadlessScenario>, seed: u32, frames: u32) -> 
     let count = scenes.len();
     ensure!(count >= 2, "UDP requires at least two human seats");
     let ids = scenes.iter().map(local_id).collect::<Result<Vec<_>>>()?;
-    let wires = (0..count).map(|_| bind()).collect::<Result<Vec<_>>>()?;
+    let wires = (0..count)
+        .map(|_| bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)))
+        .collect::<Result<Vec<_>>>()?;
     let addresses = wires
         .iter()
         .map(|w| w.primary_addr())
         .collect::<std::io::Result<Vec<_>>>()?;
-    let rate = NonZeroU32::new(5).unwrap();
     let mut peers = Vec::new();
-    for (i, (scene, mut wire)) in scenes.iter_mut().zip(wires).enumerate() {
-        for (j, &addr) in addresses.iter().enumerate() {
-            if i != j {
-                wire.connections_mut().add_peer(i32::from(ids[j]), addr)?;
-            }
-        }
-        let sim = &mut scene.runtime.simulation;
-        sim.prepare_authored_replay_world();
-        sim.hash_state_every(NonZeroU64::MIN);
-        let agreement = StartupAgreement::new(
-            (0u8..).zip(ids.iter().copied()),
-            0..count as u8,
-            seed,
-            AHEAD,
-            30,
-            rate,
-            sim.state_hash(),
-            scene.map.ini.content_hash(),
-            env!("CARGO_PKG_VERSION"),
-            "",
-        )?;
-        peers.push(Peer {
-            live: LiveCommandSession::new(
-                agreement,
-                wire,
-                ids[i],
-                seed,
-                rate,
-                LiveCommandMode::Lan,
-                None,
-            )?,
-            checksums: Default::default(),
-            started: Instant::now(),
-        });
+    for (i, (scene, wire)) in scenes.iter_mut().zip(wires).enumerate() {
+        peers.push(make_peer(scene, &ids, i, seed, wire, &addresses)?);
     }
 
     let mut applied = vec![Vec::new(); count];
@@ -218,4 +186,108 @@ pub(super) fn run(mut scenes: Vec<HeadlessScenario>, seed: u32, frames: u32) -> 
         "missing synchronized command"
     );
     Ok(())
+}
+
+fn endpoints(list: &str, seats: usize) -> Result<Vec<SocketAddrV4>> {
+    let peers = list
+        .split(',')
+        .map(|s| s.trim().parse::<SocketAddrV4>())
+        .collect::<Result<Vec<_>, _>>()?;
+    ensure!(
+        seats >= 2 && peers.len() == seats,
+        "expected {seats} peer endpoints and at least two seats"
+    );
+    for (i, addr) in peers.iter().enumerate() {
+        let ip = addr.ip();
+        ensure!(
+            addr.port() != 0 && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast(),
+            "expected a unicast address and nonzero port for seat {i}"
+        );
+        ensure!(
+            !peers[..i].contains(addr),
+            "duplicate endpoint for seat {i}"
+        );
+    }
+    Ok(peers)
+}
+
+pub(super) fn connect(
+    scene: &mut HeadlessScenario,
+    names: &[String],
+    seat: usize,
+    seed: u32,
+) -> Result<Peer> {
+    let addresses = endpoints(
+        &std::env::var("VERA_PEERS")
+            .context("set VERA_PEERS to the comma-separated IPv4:port list in seat order")?,
+        names.len(),
+    )?;
+    let sim = scene.sim();
+    let ids = names
+        .iter()
+        .map(|name| {
+            let house = sim.interner().get(name).context("missing player name")?;
+            Ok(i8::try_from(
+                sim.houses()
+                    .index_of(house)
+                    .context("missing player house")?,
+            )?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        ids.get(seat) == Some(&local_id(scene)?),
+        "wrong local house"
+    );
+    let wire = bind(addresses[seat]).context("binding local peer endpoint")?;
+    make_peer(scene, &ids, seat, seed, wire, &addresses)
+}
+
+fn make_peer(
+    scene: &mut HeadlessScenario,
+    ids: &[i8],
+    seat: usize,
+    seed: u32,
+    mut wire: LanUdpTransport,
+    addresses: &[SocketAddrV4],
+) -> Result<Peer> {
+    for (i, &addr) in addresses.iter().enumerate() {
+        if seat != i {
+            wire.connections_mut().add_peer(i32::from(ids[i]), addr)?;
+        }
+    }
+    let rules = &scene.runtime.resources.rules;
+    let digest = format!(
+        "{:016x}-{:016x}",
+        rules.simulation_config_hash(),
+        scene.map.ini.content_hash()
+    );
+    let sim = &mut scene.runtime.simulation;
+    sim.prepare_authored_replay_world();
+    sim.hash_state_every(NonZeroU64::MIN);
+    let rate = NonZeroU32::new(5).unwrap();
+    let agreement = StartupAgreement::new(
+        (0u8..).zip(ids.iter().copied()),
+        0..ids.len() as u8,
+        seed,
+        AHEAD,
+        30,
+        rate,
+        sim.state_hash(),
+        rules.file_inputs_hash(),
+        env!("CARGO_PKG_VERSION"),
+        &digest,
+    )?;
+    Ok(Peer {
+        live: LiveCommandSession::new(
+            agreement,
+            wire,
+            ids[seat],
+            seed,
+            rate,
+            LiveCommandMode::Lan,
+            None,
+        )?,
+        checksums: Default::default(),
+        started: Instant::now(),
+    })
 }

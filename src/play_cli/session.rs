@@ -12,7 +12,9 @@ use crate::sim::production::{
     power_balance_for_owner,
 };
 use crate::sim::runtime::SimRuntime;
-use crate::sim::world::{FrameEffects, Simulation, TickLane};
+use crate::sim::world::{
+    FrameEffects, NetworkCommandBoundary, SimFrameOutput, Simulation, TickLane,
+};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
 use crate::util::fixed_math::SIM_TICK_HZ;
 
@@ -49,6 +51,8 @@ type MessageLookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub struct Session {
     lookup: Option<MessageLookup>,
+    network: Option<Box<dyn NetworkCommandBoundary>>,
+    trace_commands: bool,
     runtime: SimRuntime,
     house: InternedId,
     max_ticks: Option<u64>,
@@ -143,6 +147,8 @@ impl Session {
             max_ticks,
             spectate: false,
             lookup: None,
+            network: None,
+            trace_commands: false,
         }
     }
 
@@ -160,6 +166,25 @@ impl Session {
             text: self.lookup.as_ref().and_then(|lookup| lookup(&label)),
             label,
         }
+    }
+
+    /// Install a transport on a scenario constructed as a LAN match.
+    pub fn attach_network(
+        &mut self,
+        boundary: impl NetworkCommandBoundary + 'static,
+    ) -> Result<(), String> {
+        if !self.sim().session().execution_topology().is_lockstep()
+            || self.sim().session().tick() != 0
+            || self.network.is_some()
+        {
+            return Err("network setup requires a fresh LAN match".into());
+        }
+        self.runtime
+            .simulation
+            .hash_state_every(std::num::NonZeroU64::MIN);
+        self.trace_commands = std::env::var_os("VERA_TRACE_COMMANDS").is_some();
+        self.network = Some(Box::new(boundary));
+        Ok(())
     }
 
     pub(super) fn sim(&self) -> &Simulation {
@@ -269,6 +294,50 @@ impl Session {
                     .ok_or("could not encode deploy event")?;
                 CommandEnvelope::synchronized(record, tick)
             }
+            // Rally expands into one archive record per producer in issue_local_commands.
+            Command::SetRally { .. } => CommandEnvelope::new(self.house, tick, payload),
+            payload if self.network.is_some() => {
+                use crate::sim::command::ProductionEvent;
+                let owner = self.house;
+                let record = match payload {
+                    Command::Stop { entity_id } => sim.encode_stop_record(owner, entity_id),
+                    Command::ToggleRepair { entity_id } => {
+                        sim.encode_repair_record(owner, entity_id)
+                    }
+                    Command::SellBuilding { .. } => {
+                        sim.encode_object_action_record(owner, &payload)
+                    }
+                    Command::QueueProduction { type_id } => sim.encode_production_record(
+                        owner,
+                        ProductionEvent::Produce,
+                        type_id,
+                        rules,
+                    ),
+                    Command::CancelProductionByType { type_id, all } => sim
+                        .encode_production_record(
+                            owner,
+                            if all {
+                                ProductionEvent::AbandonAll
+                            } else {
+                                ProductionEvent::Abandon
+                            },
+                            type_id,
+                            rules,
+                        ),
+                    Command::PlaceReadyBuilding { type_id, rx, ry } => {
+                        sim.encode_place_building_record(owner, type_id, (rx, ry), rules)
+                    }
+                    Command::PlaceProducedMobile { category } => {
+                        sim.encode_place_mobile_record(owner, category, rules)
+                    }
+                    Command::LaunchSuperWeapon { .. } => {
+                        sim.encode_superweapon_record(owner, &payload, rules)
+                    }
+                    _ => sim.encode_megamission_record(owner, &payload),
+                }
+                .ok_or("could not encode a synchronized LAN order")?;
+                CommandEnvelope::synchronized(record, tick)
+            }
             payload => CommandEnvelope::new(self.house, tick, payload),
         };
         if !self.runtime.simulation.issue_local_command(envelope) {
@@ -277,20 +346,69 @@ impl Session {
         Ok(Event::Queued { tick })
     }
 
+    fn advance(&mut self) -> Result<SimFrameOutput, String> {
+        use std::time::{Duration, Instant};
+        let Some(network) = self.network.as_deref_mut() else {
+            return self
+                .runtime
+                .advance_frame(
+                    &[],
+                    1000 / SIM_TICK_HZ,
+                    TickLane::Ordinary,
+                    &mut FrameEffects::default(),
+                )
+                .map_err(|e| e.to_string());
+        };
+        let start = Instant::now();
+        let mut trace = |_: &Simulation, record: &crate::sim::command::CommandRecord, ok: bool| {
+            eprintln!(
+                "LAN command frame={} house={} opcode={} applied={ok}",
+                record.frame_stamp(),
+                record.house_id(),
+                record.opcode()
+            );
+        };
+        let mut effects = FrameEffects::default().with_network_commands(network);
+        if self.trace_commands {
+            effects = effects.with_command_applied(&mut trace);
+        }
+        let mut frame = self
+            .runtime
+            .advance_frame(&[], 1000 / SIM_TICK_HZ, TickLane::Ordinary, &mut effects)
+            .map_err(|e| e.to_string())?;
+        // The initial visit drains Logic's effects even if Queue_AI waits.
+        // Later polls return only new effects. Deliver each message once.
+        let mut triggers = std::mem::take(&mut frame.trigger_effects);
+        while frame.network_waiting {
+            if start.elapsed() >= Duration::from_secs(60) {
+                return Err(format!(
+                    "LAN stalled at tick {}",
+                    self.runtime.simulation.session().tick()
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            // Resume Queue_AI without repeating Logic or resubmitting orders.
+            frame = self
+                .runtime
+                .resume_network_wait(&mut effects)
+                .map_err(|e| e.to_string())?;
+            triggers.append(&mut frame.trigger_effects);
+        }
+        frame.trigger_effects = triggers;
+        if let Some(failure) = &frame.network_failure {
+            return Err(format!("LAN checksum mismatch: {failure:?}"));
+        }
+        Ok(frame)
+    }
+
     fn step(&mut self, ticks: u32) -> Event {
         let tick = self.sim().session().tick();
         let remaining = self
             .max_ticks
             .map_or(u64::MAX, |limit| limit.saturating_sub(tick));
         let mut messages = Vec::new();
-        let mut effects = FrameEffects::default();
         for _ in 0..u64::from(ticks).min(remaining) {
-            let frame = match self.runtime.advance_frame(
-                &[],
-                1000 / SIM_TICK_HZ,
-                TickLane::Ordinary,
-                &mut effects,
-            ) {
+            let frame = match self.advance() {
                 Ok(frame) => frame,
                 Err(error) => {
                     return Event::Error {

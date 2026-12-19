@@ -1,7 +1,7 @@
 //! Exercise a selected mod's scenario bootstrap and first simulation frames.
 #[path = "scenario_check/loopback.rs"]
 mod loopback;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::path::Path;
 use vera20k_core::{
     GameAssetManager,
@@ -23,13 +23,13 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let [_, retail, folder, kind, map, frames] = args.as_slice() else {
         anyhow::bail!(
-            "usage: scenario-check RETAIL MOD mission[:easy|normal|hard]|battle|coop:MODE|lan:SEAT:MODE|udp:MODE MAP FRAMES|play"
+            "usage: scenario-check RETAIL MOD mission[:easy|normal|hard]|battle|coop:MODE|lan:SEAT:MODE|udp:MODE|peer:SEAT:MODE MAP FRAMES|play"
         );
     };
     let frames = if frames == "play" {
         ensure!(
             !kind.starts_with("lan:"),
-            "play accepts local scenarios only"
+            "lan: is offline replay, use peer:SEAT:MODE for live play"
         );
         None
     } else {
@@ -109,15 +109,22 @@ fn main() -> Result<()> {
         }
         return loopback::run(scenes, seed, frames);
     }
+    let live = kind.starts_with("peer:");
+    ensure!(!live || frames.is_none(), "peer: requires play");
+    let mut human_names = Vec::new();
     let descriptor;
     let additions: Vec<IniFile>;
     let setup;
     let mut map = map.as_str();
     let peer = kind
         .strip_prefix("lan:")
+        .or_else(|| kind.strip_prefix("peer:"))
         .map(|arg| {
-            arg.split_once(':')
-                .ok_or_else(|| anyhow::anyhow!("expected lan:SEAT:MODE"))
+            let (seat, mode) = arg
+                .split_once(':')
+                .context("expected lan:SEAT:MODE or peer:SEAT:MODE")?;
+            ensure!(!mode.is_empty(), "missing co-op mode");
+            Ok::<_, anyhow::Error>((seat.parse::<usize>()?, mode))
         })
         .transpose()?;
     let scenario = match kind.as_str() {
@@ -140,7 +147,7 @@ fn main() -> Result<()> {
             setup = ClientCoop::read(&folder, map, mode).map_err(anyhow::Error::msg)?;
             let mut session = coop_session(map, &setup)?;
             if let Some((index, _)) = peer {
-                session.local_player_index = index.parse()?;
+                session.local_player_index = index;
                 ensure!(
                     session.local_player_index < session.humans.len(),
                     "invalid local seat"
@@ -151,9 +158,22 @@ fn main() -> Result<()> {
                 .iter()
                 .map(|path| map_code(path))
                 .collect::<Result<_>>()?;
-            descriptor = MatchLaunchDescriptor::from_resolved(session)
+            if live {
+                human_names = session.humans.iter().map(|h| h.name.clone()).collect();
+            }
+            let mut launch = MatchLaunchDescriptor::from_resolved(session)
                 .map_err(anyhow::Error::msg)?
                 .with_external_coop_starts();
+            if live {
+                launch.set_network_start(
+                    vera20k_core::sim::scenario_bootstrap::MatchNetworkStart {
+                        max_ahead_frames: Some(loopback::AHEAD),
+                        tournament: 0,
+                        squad_lists: Default::default(),
+                    },
+                );
+            }
+            descriptor = launch;
             map = setup
                 .map
                 .to_str()
@@ -181,8 +201,16 @@ fn main() -> Result<()> {
             Session,
             protocol::{self, Outcome},
         };
+        let network = peer
+            .map(|(seat, _)| loopback::connect(&mut scene, &human_names, seat, seed))
+            .transpose()?;
         let (mut session, ready) = Session::from_loaded(scene, map.to_owned(), seed, None, false)
             .map_err(anyhow::Error::msg)?;
+        if let Some(network) = network {
+            session
+                .attach_network(network)
+                .map_err(anyhow::Error::msg)?;
+        }
         match vera20k_core::assets::csf_file::CsfFile::load_active(assets.ships_ares(), |name| {
             assets.get_ref(name)
         }) {

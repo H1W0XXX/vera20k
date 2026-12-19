@@ -145,7 +145,7 @@ When a briefing assigns a country to each player, set
 order. For example, `VERA_COOP_COUNTRIES=6,8,7` selects PsiCorps,
 Headquaters and ScorpionCell in MO 3.3.6. The list must contain one
 permitted country per human seat. The same setting applies to `coop`,
-`lan` and `udp`. Use identical lists on every peer. Without a list the
+`lan`, `udp` and `peer`. Use identical lists on every peer. Without a list the
 checker cycles through the eligible countries in catalog order.
 
 A positive frame count prints a JSON summary. An early result can end the
@@ -175,6 +175,32 @@ a live actor at frame 5. Read `issued` for the selected house and actor IDs.
 Each `dispatched_per_seat` tuple adds the execution frame and success flag.
 An empty list means the run could check synchronization only. Some maps
 start without units or remove them before the order reaches the actor.
+
+### Interactive UDP peers
+
+For a co-op match with at least two human seats, start a separate process
+per seat. Use the same build, game data, mode, countries and endpoint list
+in each process. Give each seat its own IPv4 address and UDP port, in
+zero-based seat order. For a local two-player test run the following in
+two shells, setting `seat=0` in the first shell and `seat=1` in the second.
+
+```sh
+export VERA_PEERS=127.0.0.1:46130,127.0.0.1:46131
+export VERA_TRACE_COMMANDS=1
+printf '%s\n' '{"cmd":"tick","ticks":120}' '{"cmd":"quit"}' |
+  "$check" "$retail" "$mod" "peer:$seat:Co-Op Hard" MapsMO/Cooperative/coop_amonster.map play
+```
+
+The driver binds the endpoint of its own seat. Use a trusted private
+network with direct UDP reachability. This skips the lobby and offers no
+NAT traversal or reconnection. The initial `ready` describes local loading.
+The first tick exchanges startup agreements and can reject a mismatch.
+Advance all participants together. An idle peer can stall a tick for up
+to 60 seconds. Each participant sends its own orders during play and
+receives the same synchronized records. A `queued` response acknowledges
+submission only. Set `VERA_TRACE_COMMANDS` for receiver results on stderr.
+Compare observations at the same tick using `state_hash`. Units, contacts
+and mission messages may be specific to the local house.
 
 The solo campaign supports `mission:easy`, `mission:normal` and
 `mission:hard`. Plain `mission` starts at normal difficulty. For these
