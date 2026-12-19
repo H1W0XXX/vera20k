@@ -213,6 +213,16 @@ submission only. Set `VERA_TRACE_COMMANDS` for receiver results on stderr.
 Compare observations at the same tick using `state_hash`. Units, contacts
 and mission messages may be specific to the local house.
 
+An empty replay cannot reproduce orders that the network peers issue
+automatically, such as a naval yard's initial rally point. To check the
+actual stream, set `VERA_VERIFY_REPLAY=1` on a `peer:` process. After
+the session finishes, the checker reloads the selected scenario with
+the same launch settings and replays all committed ticks, checking
+the state hash on every tick. It prints a `verified` JSON line with the
+frame and command counts on stderr, or exits nonzero on a mismatch.
+Wait for process exit after the last protocol response. Recording takes
+memory proportional to the length of the match and its command stream.
+
 Set `VERA_TRACE_FINAL_STATE=1` on the scenario checker for one `final`
 JSON line on stderr at the end of a play session or frame-count run
 (except `udp:`). It reports the tick, per-house superweapon launch

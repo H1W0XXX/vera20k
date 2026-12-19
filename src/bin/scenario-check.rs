@@ -194,6 +194,14 @@ fn main() -> Result<()> {
         }
         _ => anyhow::bail!("unknown scenario kind {kind}"),
     };
+    let verify = if live && std::env::var_os("VERA_VERIFY_REPLAY").is_some() {
+        let SelectedScenario::Lan(launch, code) = &scenario else {
+            anyhow::bail!("replay verification requires a LAN scenario")
+        };
+        Some((*launch, *code))
+    } else {
+        None
+    };
     let mut scene = headless_scenario::load_selected(retail, map, seed, &mut assets, scenario)
         .map_err(anyhow::Error::msg)?;
     #[cfg(feature = "dev-overlays")]
@@ -227,6 +235,9 @@ fn main() -> Result<()> {
             }
             Err(error) => eprintln!("CSF unavailable, returning message labels only: {error}"),
         }
+        if verify.is_some() {
+            session.record_network_match().map_err(anyhow::Error::msg)?;
+        }
         let mut stdout = std::io::stdout().lock();
         protocol::write_event(&mut stdout, &ready).map_err(anyhow::Error::msg)?;
         drop(ready);
@@ -234,7 +245,22 @@ fn main() -> Result<()> {
             .map_err(anyhow::Error::msg)?;
         trace_final(session.sim());
         return match outcome {
-            Outcome::Finished => Ok(()),
+            Outcome::Finished => {
+                if let Some((launch, code)) = verify {
+                    let ticks = session.take_recording().context("missing LAN recording")?;
+                    drop(session);
+                    let replay = headless_scenario::load_selected(
+                        retail,
+                        map,
+                        seed,
+                        &mut assets,
+                        SelectedScenario::Lan(launch, code),
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                    verify_recording(replay, ticks)?;
+                }
+                Ok(())
+            }
             Outcome::Failed(error) => Err(anyhow::Error::msg(error)),
         };
     };
@@ -377,6 +403,58 @@ fn main() -> Result<()> {
     ensure!(
         committed == u64::from(frames),
         "only {committed}/{frames} frames advanced"
+    );
+    Ok(())
+}
+
+/// Run the real admissions through the replay queue on a fresh copy of
+/// the selected mod scenario. No untrusted command file is involved.
+fn verify_recording(
+    mut scene: headless_scenario::HeadlessScenario,
+    ticks: Vec<vera20k_core::play_cli::RecordedFrame>,
+) -> Result<()> {
+    use vera20k_core::sim::{
+        replay::ReplayNetworkBoundary,
+        world::{FrameEffects, TickLane},
+    };
+    let runtime = &mut scene.runtime;
+    runtime.simulation.prepare_authored_replay_world();
+    runtime
+        .simulation
+        .hash_state_every(std::num::NonZeroU64::MIN);
+    let mut boundary = ReplayNetworkBoundary {
+        checksum: Default::default(),
+        every_frame_network: true,
+    };
+    let mut commands = 0usize;
+    for entry in ticks {
+        commands += entry.commands.len();
+        let due = runtime.simulation.take_due_replay_commands(entry.commands);
+        let step = runtime.advance_frame(
+            &due,
+            headless_scenario::SIM_TICK_MS,
+            TickLane::Ordinary,
+            &mut FrameEffects::empty().with_network_commands(&mut boundary),
+        )?;
+        ensure!(
+            step.tick.frame_committed
+                && step.tick.tick == entry.tick
+                && step.network_failure.is_none()
+                && !step.network_waiting
+                && !step.outcome_waiting,
+            "LAN playback failed at tick {}",
+            entry.tick
+        );
+        ensure!(
+            step.tick.state_hash.is_some() && step.tick.state_hash == entry.state_hash,
+            "LAN playback state mismatch at tick {} after {} commands",
+            entry.tick,
+            commands
+        );
+    }
+    eprintln!(
+        "verified {}",
+        serde_json::json!({"frames": scene.sim().session().tick(), "commands": commands})
     );
     Ok(())
 }

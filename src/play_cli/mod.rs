@@ -12,7 +12,7 @@ pub use observe::{
     BuildOption, Event, Factory, FinishReason, House, MissionMessage, Object, Observation,
 };
 pub use protocol::Outcome;
-pub use session::{Session, SessionOptions};
+pub use session::{RecordedFrame, Session, SessionOptions};
 
 #[cfg(all(test, tests_play_cli))]
 #[path = "tests.rs"]

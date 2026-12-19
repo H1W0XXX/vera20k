@@ -401,5 +401,7 @@ fn offline_session_rejects_network_attachment() {
     let mut game = session();
     let boundary = crate::sim::command_queue::FrameChecksumState::default();
     assert!(game.attach_network(boundary).is_err());
+    assert!(game.record_network_match().is_err());
+    assert!(game.take_recording().is_none());
     assert!(matches!(game.handle(Request::State), Event::State { .. }));
 }
