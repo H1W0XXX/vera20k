@@ -934,7 +934,7 @@ fn a_preview_reads_the_launch_without_its_transport() {
 }
 
 #[test]
-fn client_coop_admits_only_relative_offline_scenarios() {
+fn client_coop_admits_only_relative_catalog_scenarios() {
     let settings = "[Settings]\nScenario=MapsMO/Mission/coop_test.map\nClientCoopMode=Mission Hard\nClientCoopCountries=6,8,7\n";
     let request = SpawnRequest::parse(settings)
         .unwrap()
@@ -944,6 +944,7 @@ fn client_coop_admits_only_relative_offline_scenarios() {
         scenario,
         mode,
         countries,
+        direct: None,
     } = request.game
     else {
         panic!("expected catalog launch");
@@ -972,5 +973,36 @@ fn client_coop_admits_only_relative_offline_scenarios() {
         assert!(
             SpawnRequest::parse(&settings.replace("MapsMO/Mission/coop_test.map", path)).is_err()
         );
+    }
+}
+
+#[test]
+fn client_coop_direct_indexes_peers_without_overriding_the_catalog_roster() {
+    let text = "[Settings]\nScenario=MapsMO/Mission/a.map\nClientCoopMode=Mission Hard\n\
+                Seed=5\nPlayerCount=3\nSourceIndex=1\nPort=12001\n\
+                [Other1]\nSourceIndex=2\nIp=127.0.0.1\nPort=12002\n\
+                [Other2]\nSourceIndex=0\nIp=127.0.0.1\nPort=12000\n";
+    let SpawnGame::ClientCoop {
+        direct: Some(direct),
+        ..
+    } = SpawnRequest::parse(text).unwrap().game
+    else {
+        panic!("expected direct co-op");
+    };
+    assert_eq!(direct.local_port, 12001);
+    assert_eq!(direct.peers[0].unwrap().port(), 12000);
+    assert!(direct.peers[1].is_none());
+    assert_eq!(direct.peers[2].unwrap().port(), 12002);
+    for invalid in [
+        text.replace("Seed=5", ""),
+        text.replace("SourceIndex=2", "SourceIndex=1"),
+        text.replace("SourceIndex=2", "SourceIndex=0"),
+        text.replace("SourceIndex=0", "SourceIndex=3"),
+        text.replace("Port=12002", "Port=12000"),
+        text.replace("[Other2]", "[Missing]"),
+        text.replace("127.0.0.1", "0.0.0.0"),
+        format!("{text}[Relay]\nRoom=game.ini\n"),
+    ] {
+        assert!(SpawnRequest::parse(&invalid).is_err(), "{invalid}");
     }
 }

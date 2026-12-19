@@ -202,13 +202,7 @@ impl FreshScenarioLoadContextDescriptor {
         {
             launch = launch.with_quick_coop_starts();
         }
-        if matches!(
-            startup,
-            LoadingStartup::UnverifiedLegacy {
-                client_code: Some(_),
-                ..
-            }
-        ) {
+        if startup.client_code().is_some() {
             launch = launch.with_external_coop_starts();
         }
         let session = launch.session();

@@ -185,11 +185,12 @@ impl std::error::Error for RulesMismatch {}
 
 #[derive(Debug)]
 pub enum SpawnGame {
-    /// Offline external client map. The active mod owns its mode and roster.
+    /// External client map. The active mod owns its mode and roster.
     ClientCoop {
         scenario: String,
         mode: String,
         countries: Option<String>,
+        direct: Option<DirectSpawn>,
     },
     Skirmish(Box<SkirmishLaunchSession>),
     Campaign(CampaignSpawn),
@@ -649,8 +650,8 @@ impl SpawnRequest {
         );
         let game = if settings.is_present("ClientCoopMode") {
             ensure!(
-                !multiplayer && !boolean(settings, "IsSinglePlayer", false)?,
-                "ClientCoopMode requires an offline co-op launch"
+                ini.section("Relay").is_none() && !boolean(settings, "IsSinglePlayer", false)?,
+                "ClientCoopMode requires offline or direct play"
             );
             ensure!(
                 settings.is_present("Scenario") && crate::map::source::is_logical_name(&scenario),
@@ -669,6 +670,9 @@ impl SpawnRequest {
                 scenario,
                 mode,
                 countries,
+                direct: multiplayer
+                    .then(|| direct_endpoints(&ini, settings, player_count))
+                    .transpose()?,
             }
         } else if boolean(settings, "IsSinglePlayer", false)? {
             ensure!(!multiplayer, "multiplayer campaigns are unsupported");
@@ -1597,11 +1601,20 @@ fn transport(
             room: None,
         }));
     }
+    direct_endpoints(ini, settings, player_count).map(SpawnTransport::Direct)
+}
+
+fn direct_endpoints(
+    ini: &IniFile,
+    settings: &IniSection,
+    player_count: usize,
+) -> Result<DirectSpawn> {
+    let local = source_index(settings, player_count)?;
     let mut peers = vec![None; player_count];
     for house in 1..player_count {
         let section = ini
             .section(&format!("Other{house}"))
-            .expect("validated human section");
+            .with_context(|| format!("PlayerCount={player_count} requires [Other{house}]"))?;
         let ip = text(section, "Ip")?
             .parse::<Ipv4Addr>()
             .map_err(|_| anyhow!("[{}] Ip must be an IPv4 address", section.name))?;
@@ -1615,12 +1628,17 @@ fn transport(
             !peers.contains(&Some(endpoint)),
             "duplicate direct endpoint {endpoint}"
         );
-        peers[source_index(section, player_count)?] = Some(endpoint);
+        let source = source_index(section, player_count)?;
+        ensure!(
+            source != local && peers[source].is_none(),
+            "duplicate direct SourceIndex={source}"
+        );
+        peers[source] = Some(endpoint);
     }
-    Ok(SpawnTransport::Direct(DirectSpawn {
+    Ok(DirectSpawn {
         local_port: port(settings)?,
         peers,
-    }))
+    })
 }
 
 fn port(section: &IniSection) -> Result<u16> {

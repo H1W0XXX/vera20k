@@ -328,7 +328,7 @@ impl LoadingRequest {
     pub(crate) fn client_coop(
         session: SkirmishLaunchSession,
         seed: crate::app::match_bootstrap::MatchSeed,
-        code: Vec<std::path::PathBuf>,
+        code: std::sync::Arc<crate::app::match_bootstrap::ClientCoopCode>,
     ) -> Self {
         Self::offline_session(session, seed, Some(code))
     }
@@ -343,7 +343,7 @@ impl LoadingRequest {
     fn offline_session(
         session: SkirmishLaunchSession,
         seed: crate::app::match_bootstrap::MatchSeed,
-        client_code: Option<Vec<std::path::PathBuf>>,
+        client_code: Option<std::sync::Arc<crate::app::match_bootstrap::ClientCoopCode>>,
     ) -> Self {
         Self {
             startup: LoadingStartup::UnverifiedLegacy {
@@ -473,14 +473,11 @@ impl LoadingRequest {
         // The client applies the code for its mode to the map it launches.
         // The native mode object and the normal Rules layers still own their
         // separate setup. Only the imported catalog's own maps take this code.
-        if let LoadingStartup::UnverifiedLegacy {
-            client_code: Some(paths),
-            ..
-        } = self.startup()
-        {
-            let files = paths
+        if let Some(code) = self.startup().client_code() {
+            let files = code
+                .files
                 .iter()
-                .map(|path| vera20k_core::client_coop::map_code(path))
+                .map(|bytes| vera20k_core::client_coop::parse_map_code(bytes))
                 .collect::<anyhow::Result<Vec<_>>>()?;
             loaded = loaded.with_client_code(&files)?;
         } else if self.startup().session_mode()

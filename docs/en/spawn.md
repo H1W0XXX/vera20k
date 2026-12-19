@@ -273,7 +273,7 @@ the theaters whose matches it changes; an empty list for a folder whose art keep
 game's facts. A map's own Rules can read more art, which a room's start probe names. In the
 browser, `probe_art()` returns the same JSON text.
 
-## Offline client co-op and challenge maps
+## Client co-op and challenge maps
 
 For an installed client mod with a co-op catalog, start `vera20k --mod NAME -SPAWN`
 from a folder containing a UTF-8 `spawn.ini`. Choose the path relative to the
@@ -290,12 +290,44 @@ Seed=24301
 
 The catalog supplies forced options, allied and enemy computers, map code
 and starting positions. The human roster uses the minimum player count.
-The local player controls the first human seat. Other human seats remain
-idle. A mission that requires commands from several players may stall.
+When `PlayerCount` is omitted or 1, the local player controls the first
+human seat. Other human seats remain idle. A mission that requires
+commands from several players may stall.
 Use `ClientCoopCountries=6,8,7` on a three-seat map that permits those
 zero-based country indices when its briefing requires that order.
 
-This mode is offline. Omit `[Relay]`, `GameMode`, `AIPlayers` and
+For direct LAN play set `PlayerCount` to the catalog's minimum human
+count (at least two). Every participant uses the same game build, mod,
+scenario path, mode, country order, seed and speed. The host is source 0.
+The catalog fixes the seats and names. Give each participant one distinct
+`SourceIndex` from 0 to `PlayerCount - 1`. Under `[Settings]` put the
+local index and UDP port. In `[Other1]` through `[OtherN]` put the
+remaining indices, their IPv4 addresses and UDP ports. For example, the
+first player of a two-player game can use
+
+```ini
+[Settings]
+Scenario=MapsMO/Mission/coop_sarche.map
+ClientCoopMode=Mission Hard
+GameSpeed=2
+Seed=24301
+PlayerCount=2
+SourceIndex=0
+Port=12345
+
+[Other1]
+SourceIndex=1
+Ip=192.168.1.42
+Port=12345
+```
+
+The second player swaps the two indices and puts the host's IPv4
+address in `[Other1]`. For two clients on one computer, use
+`127.0.0.1`, distinct ports and separate settings and launch folders.
+Direct admission also checks the selected mode and the ordered map code
+contents. Each client loads those same bytes after the start agreement.
+
+Omit `[Relay]`, `GameMode`, `AIPlayers` and
 `IsSinglePlayer`. For a solo campaign use the ordinary campaign
 `IsSinglePlayer=Yes` and `Scenario` keys instead. The co-op path uses
 the [scenario driver's](../../src/play_cli/README.md) roster and map

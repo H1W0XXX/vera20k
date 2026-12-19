@@ -500,7 +500,8 @@ impl App {
             scenario,
             mode,
             countries,
-        } = &request.game
+            direct,
+        } = &mut request.game
         {
             let root = state
                 .process_assets
@@ -518,8 +519,34 @@ impl App {
                 session.humans.len(),
                 session.opponents.len()
             );
-            request.game = SpawnGame::Skirmish(Box::new(session));
-            Some(setup.code)
+            let code = crate::app::match_bootstrap::ClientCoopCode {
+                scenario: scenario.clone(),
+                mode: mode.clone(),
+                files: setup
+                    .code
+                    .iter()
+                    .map(|path| vera20k_core::client_coop::read_map_code(path))
+                    .collect::<Result<_>>()?,
+            };
+            request.game = if let Some(direct) = direct.take() {
+                ensure!(
+                    direct.peers.len() == session.humans.len(),
+                    "{scenario} requires exactly {} human players",
+                    session.humans.len()
+                );
+                session.local_player_index = direct
+                    .peers
+                    .iter()
+                    .position(Option::is_none)
+                    .context("missing local client seat")?;
+                SpawnGame::Network(Box::new(crate::app::frontend::spawn_ini::NetworkSpawn {
+                    session,
+                    transport: SpawnTransport::Direct(direct),
+                }))
+            } else {
+                SpawnGame::Skirmish(Box::new(session))
+            };
+            Some(std::sync::Arc::new(code))
         } else {
             None
         };
@@ -679,6 +706,7 @@ impl App {
                             network.session,
                             direct,
                             seed,
+                            client_code,
                         );
                     }
                     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

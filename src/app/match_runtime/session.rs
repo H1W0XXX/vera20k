@@ -356,6 +356,7 @@ struct NetworkSession {
     /// the host's filename; only the frozen local load consumes this source.
     local_map_source: Option<crate::map::source::LoadedMapSource>,
     local_map_effective_digest: Option<String>,
+    client_code: Option<std::sync::Arc<crate::app::match_bootstrap::ClientCoopCode>>,
     local_random_map_preview: Option<crate::map::source::LoadedMapSource>,
     proposed_seed: Option<u32>,
     max_ahead_frames: Option<i32>,
@@ -644,6 +645,7 @@ impl MatchSession {
             map_metadata: None,
             local_map_source: None,
             local_map_effective_digest: None,
+            client_code: None,
             local_random_map_preview: None,
             proposed_seed: None,
             max_ahead_frames: None,

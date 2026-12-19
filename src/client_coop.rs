@@ -100,9 +100,18 @@ pub fn session(
 
 /// Read only plain INI overlays understood by both loaders.
 pub fn map_code(path: &Path) -> Result<IniFile> {
+    parse_map_code(&read_map_code(path)?)
+}
+
+/// Freeze the same bounded, decoded bytes for admission and scenario loading.
+pub fn read_map_code(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = crate::util::content_crypt::read_bounded(path, 4 * 1024 * 1024)?;
     bytes.push(b'\n');
-    let ini = IniFile::from_bytes(&bytes)?;
+    Ok(bytes)
+}
+
+pub fn parse_map_code(bytes: &[u8]) -> Result<IniFile> {
+    let ini = IniFile::from_bytes(bytes)?;
     for section in ini.section_names() {
         ensure!(
             !section.to_ascii_lowercase().starts_with("replacemap")

@@ -387,7 +387,7 @@ impl MatchSession {
             launch.ai_player_count = 0;
             launch.use_live_house_rows();
         }
-        let startup = crate::app::match_bootstrap::PreparedNetworkStartup::new(
+        let mut startup = crate::app::match_bootstrap::PreparedNetworkStartup::new(
             launch,
             agreed_seed,
             network.return_context.session_mode(),
@@ -400,6 +400,7 @@ impl MatchSession {
             network.local_map_effective_digest.clone(),
         )
         .with_random_map_preview(network.local_random_map_preview.clone());
+        startup.client_code = network.client_code.clone();
         let startup = Arc::new(match campaign {
             Some(campaign) => startup.with_campaign(campaign),
             None => startup,

@@ -19,6 +19,7 @@ pub(crate) fn begin_direct_spawn(
     launch: crate::skirmish_launch::SkirmishLaunchSession,
     direct: crate::app::frontend::spawn_ini::DirectSpawn,
     seed: u32,
+    client_code: Option<std::sync::Arc<crate::app::match_bootstrap::ClientCoopCode>>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         match_state.lan_service.is_none() && match_state.live_network.is_none(),
@@ -30,7 +31,8 @@ pub(crate) fn begin_direct_spawn(
         .ok_or_else(|| anyhow::anyhow!("direct launch has no map"))?;
     let map = crate::util::file_system::read(std::path::Path::new(&map_file))
         .map_err(|error| anyhow::anyhow!("could not read {map_file}: {error}"))?;
-    let admission = DirectAdmission::derive(&launch, seed, &direct.peers, &map)?;
+    let admission =
+        DirectAdmission::derive(&launch, seed, &direct.peers, &map, client_code.as_deref())?;
     let names: Vec<_> = launch
         .humans
         .iter()
@@ -47,6 +49,9 @@ pub(crate) fn begin_direct_spawn(
         crate::app::match_runtime::session::NetworkReturnContext::LanLobby,
         None,
     )?;
+    if let Some(code) = client_code {
+        match_state.session.set_direct_client_code(code)?;
+    }
     for (name, peer) in names.iter().zip(&direct.peers) {
         if let Some(endpoint) = peer {
             match_state.session.bind_network_endpoint(name, *endpoint)?;

@@ -253,6 +253,7 @@ impl MatchSession {
         network.map_metadata = None;
         network.local_map_source = None;
         network.local_map_effective_digest = None;
+        network.client_code = None;
         network.local_random_map_preview = None;
         network.proposed_seed = None;
         network.max_ahead_frames = None;

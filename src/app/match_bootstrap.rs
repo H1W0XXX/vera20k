@@ -84,6 +84,14 @@ pub struct PreparedMatchStartup {
     pub session: AcceptedBattleSession,
 }
 
+/// Mode files in application order, independent of each peer's install path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClientCoopCode {
+    pub scenario: String,
+    pub mode: String,
+    pub files: Vec<Vec<u8>>,
+}
+
 /// Immutable accepted network handoff, shared with the live session owner.
 /// No UI or loading phase keeps a second mutable roster after this freeze.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,6 +102,7 @@ pub struct PreparedNetworkStartup {
     /// shared scenario state. Cache paths differ legitimately across machines.
     local_map_source: Option<crate::map::source::LoadedMapSource>,
     local_map_effective_digest: Option<String>,
+    pub(crate) client_code: Option<std::sync::Arc<crate::app::match_bootstrap::ClientCoopCode>>,
     local_random_map_preview: Option<crate::map::source::LoadedMapSource>,
     pub seed: MatchSeed,
     mode: crate::app::match_runtime::session::SessionMode,
@@ -136,6 +145,7 @@ impl PreparedNetworkStartup {
             authored_campaign: None,
             local_map_source: None,
             local_map_effective_digest: None,
+            client_code: None,
             local_random_map_preview: None,
             seed: MatchSeed {
                 value: seed,
@@ -608,7 +618,7 @@ pub enum LoadingStartup {
     UnverifiedLegacy {
         /// Some, including an empty list, selects authored co-op starts.
         /// Only the admitted client catalog supplies these code files.
-        client_code: Option<Vec<std::path::PathBuf>>,
+        client_code: Option<std::sync::Arc<ClientCoopCode>>,
         session: SkirmishLaunchSession,
         seed: MatchSeed,
     },
@@ -636,6 +646,14 @@ impl MatchSpec {
 }
 
 impl LoadingStartup {
+    pub fn client_code(&self) -> Option<&ClientCoopCode> {
+        match self {
+            Self::UnverifiedLegacy { client_code, .. } => client_code.as_deref(),
+            Self::Network(prepared) => prepared.client_code.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn authored_campaign(
         &self,
     ) -> Option<crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'_>> {

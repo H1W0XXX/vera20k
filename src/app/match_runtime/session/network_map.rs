@@ -94,6 +94,7 @@ impl MatchSession {
         }) {
             network.local_map_source = None;
             network.local_map_effective_digest = None;
+            network.client_code = None;
             network.local_random_map_preview = None;
             if let NetworkPhase::Setup { admission, .. } = &mut network.phase {
                 for entry in admission {
@@ -129,6 +130,22 @@ impl MatchSession {
             .ok_or_else(|| anyhow::anyhow!("no network visit"))?;
         network.local_map_source = Some(source);
         network.local_map_effective_digest = Some(effective_digest);
+        network.client_code = None;
+        Ok(())
+    }
+
+    /// Bind only to a direct launch whose physical map is already admitted.
+    pub fn set_direct_client_code(
+        &mut self,
+        code: std::sync::Arc<crate::app::match_bootstrap::ClientCoopCode>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(self.network_setup().is_some(), "no direct setup");
+        let network = self
+            .network
+            .as_mut()
+            .filter(|n| n.local_map_source.is_some() && n.client_code.is_none())
+            .ok_or_else(|| anyhow::anyhow!("direct map missing or already bound"))?;
+        network.client_code = Some(code);
         Ok(())
     }
 
@@ -161,6 +178,7 @@ impl MatchSession {
         );
         network.local_map_source = Some(source);
         network.local_map_effective_digest = Some(effective_digest);
+        network.client_code = None;
         Ok(())
     }
 
