@@ -227,6 +227,12 @@ fn main() -> Result<()> {
             );
         }
     } else {
+        #[cfg(feature = "dev-overlays")]
+        let trace_triggers = std::env::var_os("VERA_TRACE_TRIGGERS").is_some();
+        #[cfg(feature = "dev-overlays")]
+        if trace_triggers {
+            scene.runtime.simulation.record_trigger_springs(true);
+        }
         for i in 0..frames {
             use vera20k_core::sim::{
                 trigger_runtime::TriggerEffect,
@@ -238,6 +244,13 @@ fn main() -> Result<()> {
                 TickLane::Ordinary,
                 &mut FrameEffects::default(),
             )?;
+            #[cfg(feature = "dev-overlays")]
+            if trace_triggers {
+                let (springs, _) = scene.runtime.simulation.take_trigger_trace();
+                for spring in springs {
+                    eprintln!("spring {}", serde_json::to_string(&spring)?);
+                }
+            }
             effect_count += step.trigger_effects.len();
             for effect in step.trigger_effects {
                 if let TriggerEffect::LocalizedMessage { csf_label } = effect {
@@ -372,6 +385,39 @@ fn map_code(path: &Path) -> Result<IniFile> {
 
 fn trace_houses(sim: &vera20k_core::sim::world::Simulation) {
     eprintln!("frame={}", sim.session().tick());
+    #[cfg(feature = "dev-overlays")]
+    if std::env::var_os("VERA_TRACE_STARTS").is_some() {
+        for (&index, &owner) in sim.session().start_slot_houses() {
+            let waypoint = sim.session().waypoint_cell(index as i32);
+            let terrain =
+                waypoint.and_then(|(x, y)| sim.resolved_terrain()?.cell(x as u16, y as u16));
+            let start = terrain.map(|c| {
+                (
+                    c.land_type,
+                    c.zone_type,
+                    c.overlay_blocks,
+                    c.terrain_object_blocks,
+                )
+            });
+            let positions = sim
+                .entities()
+                .values_sorted()
+                .filter(|e| e.owner() == owner && sim.entities().is_object_alive(e.stable_id()))
+                .take(6)
+                .map(|e| {
+                    (
+                        sim.interner().resolve(e.type_ref()),
+                        e.position.rx(),
+                        e.position.ry(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            eprintln!(
+                "start {index} {} {waypoint:?} {start:?} {positions:?}",
+                sim.interner().resolve(owner)
+            );
+        }
+    }
     for house in sim.houses().in_order().filter(|h| !h.multiplay_passive()) {
         let mut types = std::collections::BTreeMap::new();
         for entity in sim

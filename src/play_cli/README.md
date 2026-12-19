@@ -175,3 +175,10 @@ The JSON field `ares_launches` groups nonzero Ares launch counts by house
 and superweapon type at the end of the run. These counts include launches
 from all sources. Compare them with an unchanged map when testing a
 specific trigger in a separate copy.
+
+For a local frame-count run with a trigger trace, build `scenario-check`
+with `--features dev-overlays` and set `VERA_TRACE_TRIGGERS=1`. Each
+`spring ` line on standard error carries one JSON record with the frame,
+trigger ID, caller, object, cell and dispatched action results. A handled
+action can have no effect, for example when a waypoint is absent. Check
+the resulting simulation state too. The ordinary build omits this recorder.
