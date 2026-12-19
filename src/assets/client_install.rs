@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::util::{case_insensitive_path, file_system};
 
 mod campaigns;
+pub mod coop;
 pub use campaigns::ClientCampaign;
 
 const MAX_INI_BYTES: usize = 4 * 1024 * 1024;

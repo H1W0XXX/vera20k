@@ -201,7 +201,7 @@ pub fn load_with_launch_and_ini(
         retail_dir,
         map_file_name,
         seed,
-        HeadlessLaunch::Slots(&launch),
+        HeadlessLaunch::Slots(&launch, &[]),
         &mut assets,
         game_mode,
         accepted_native_id_prefix,
@@ -232,10 +232,10 @@ pub fn load_replay_start(
         }
     } else {
         descriptor = startup.launch_descriptor(map)?;
-        HeadlessLaunch::Slots(&descriptor)
+        HeadlessLaunch::Slots(&descriptor, &[])
     };
     let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
-    if matches!(launch, HeadlessLaunch::Slots(_)) {
+    if matches!(launch, HeadlessLaunch::Slots(..)) {
         assets = assets.with_ini_roots(&Default::default())?;
     }
     if let Some(setting) = startup.phobos_setting() {
@@ -408,7 +408,8 @@ pub fn check_campaign_stage(
 /// The selected mod's map can be a solo campaign or a resolved slot launch.
 pub enum SelectedScenario<'a> {
     Mission,
-    Battle(&'a MatchLaunchDescriptor),
+    Battle(&'a MatchLaunchDescriptor, &'a [IniFile]),
+    Lan(&'a MatchLaunchDescriptor, &'a [IniFile]),
 }
 
 /// Use an already opened game provider. In particular, never reopen a mod's
@@ -422,9 +423,13 @@ pub fn load_selected(
     scenario: SelectedScenario<'_>,
 ) -> Result<HeadlessScenario, String> {
     let (launch, mode) = match scenario {
+        SelectedScenario::Lan(descriptor, additions) => (
+            HeadlessLaunch::Slots(descriptor, additions),
+            ScenarioGameMode::Lan,
+        ),
         SelectedScenario::Mission => (HeadlessLaunch::Mission, ScenarioGameMode::Campaign),
-        SelectedScenario::Battle(descriptor) => (
-            HeadlessLaunch::Slots(descriptor),
+        SelectedScenario::Battle(descriptor, additions) => (
+            HeadlessLaunch::Slots(descriptor, additions),
             ScenarioGameMode::Skirmish,
         ),
     };
@@ -437,7 +442,7 @@ pub fn load_selected(
 #[derive(Clone, Copy)]
 enum HeadlessLaunch<'a> {
     Mission,
-    Slots(&'a MatchLaunchDescriptor),
+    Slots(&'a MatchLaunchDescriptor, &'a [IniFile]),
     Campaign {
         launch: crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'a>,
         manifest: Option<&'a CampaignStage>,
@@ -668,7 +673,7 @@ pub fn load_with_registered_scenario_assets(
         retail_dir,
         map_file_name,
         seed,
-        HeadlessLaunch::Slots(&launch),
+        HeadlessLaunch::Slots(&launch, &[]),
         assets,
         crate::sim::scenario_session::ScenarioGameMode::Skirmish,
         None,
@@ -698,7 +703,7 @@ pub fn load_with_mod_module(
         retail_dir,
         map_file_name,
         seed,
-        HeadlessLaunch::Slots(&launch),
+        HeadlessLaunch::Slots(&launch, &[]),
         &mut assets,
         crate::sim::scenario_session::ScenarioGameMode::Skirmish,
         None,
@@ -734,7 +739,7 @@ pub fn load_with_mod_folder(
         retail_dir,
         map_file_name,
         seed,
-        HeadlessLaunch::Slots(&launch),
+        HeadlessLaunch::Slots(&launch, &[]),
         &mut assets,
         crate::sim::scenario_session::ScenarioGameMode::Skirmish,
         None,
@@ -786,7 +791,7 @@ fn load_with_inputs(
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
         HeadlessLaunch::Mission => (None, None, None, None, None),
-        HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
+        HeadlessLaunch::Slots(launch, _) => (Some(launch), None, None, None, None),
         HeadlessLaunch::Campaign {
             launch,
             manifest,
@@ -814,6 +819,13 @@ fn load_with_inputs(
         stage.verify_map_digest(digest)?;
     }
     let mut map = loaded_map.map;
+    if let HeadlessLaunch::Slots(_, additions) = launch
+        && !additions.is_empty()
+    {
+        map = map
+            .with_additions(additions)
+            .map_err(|e| format!("merge client map code: {e}"))?;
+    }
     // Preserve the process-owned cold Rules registry before theater archive
     // priority changes. The same owner then performs the active noncampaign
     // reset/rebuild and transfers its move-only native-ID receipt.
@@ -932,7 +944,7 @@ fn load_with_inputs(
         ..Default::default()
     });
     let prefix = match (launch, scenario_prefix_plan) {
-        (HeadlessLaunch::Slots(launch), Some(plan)) => FreshScenarioPrefix::StockOffline(
+        (HeadlessLaunch::Slots(launch, _), Some(plan)) => FreshScenarioPrefix::StockOffline(
             plan.bind_native_rules_receipt(native_rules_receipt, launch, &rules)
                 .map_err(|error| format!("admit rebuilt launch Countries: {error}"))?,
         ),
@@ -2795,7 +2807,7 @@ mod launch_special_flags_tests {
             &retail,
             map,
             1,
-            HeadlessLaunch::Slots(&slots),
+            HeadlessLaunch::Slots(&slots, &[]),
             &mut assets,
             ScenarioGameMode::Skirmish,
             None,

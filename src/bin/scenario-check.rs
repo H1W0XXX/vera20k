@@ -5,18 +5,24 @@ use vera20k_core::{
     GameAssetManager,
     assets::{
         asset_manager::{MediaArchiveMode, mod_resources},
+        client_install::coop::ClientCoop,
         mod_definition::ModDefinition,
     },
     headless_scenario::{self, SelectedScenario},
+    rules::ini_parser::IniFile,
     sim::scenario_bootstrap::MatchLaunchDescriptor,
-    skirmish_launch::{AiDifficulty, LaunchCountry},
+    skirmish_launch::{
+        AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam, SkirmishLaunchSession,
+    },
     util::mod_package::ModFolder,
 };
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let [_, retail, folder, kind, map, frames] = args.as_slice() else {
-        anyhow::bail!("usage: scenario-check RETAIL MOD mission|battle MAP FRAMES");
+        anyhow::bail!(
+            "usage: scenario-check RETAIL MOD mission|battle|coop:MODE|lan:SEAT:MODE MAP FRAMES"
+        );
     };
     let frames: u32 = frames.parse()?;
     ensure!(frames > 0, "expected a positive frame count");
@@ -46,9 +52,24 @@ fn main() -> Result<()> {
         &config.archives,
     )?
     .with_resource_config(&config)?;
+    assets.set_kratos_setting(
+        config
+            .effective_kratos(Default::default())
+            .map_err(anyhow::Error::msg)?,
+    );
     assets.set_phobos_setting(phobos);
     assets.open_for_play();
     let descriptor;
+    let additions: Vec<IniFile>;
+    let setup;
+    let mut map = map.as_str();
+    let peer = kind
+        .strip_prefix("lan:")
+        .map(|arg| {
+            arg.split_once(':')
+                .ok_or_else(|| anyhow::anyhow!("expected lan:SEAT:MODE"))
+        })
+        .transpose()?;
     let scenario = match kind.as_str() {
         "mission" => SelectedScenario::Mission,
         "battle" => {
@@ -58,7 +79,36 @@ fn main() -> Result<()> {
             );
             descriptor =
                 MatchLaunchDescriptor::from_resolved(session).map_err(anyhow::Error::msg)?;
-            SelectedScenario::Battle(&descriptor)
+            SelectedScenario::Battle(&descriptor, &[])
+        }
+        kind if kind.starts_with("coop:") || peer.is_some() => {
+            let mode = peer.map_or_else(|| &kind[5..], |(_, mode)| mode);
+            setup = ClientCoop::read(&folder, map, mode).map_err(anyhow::Error::msg)?;
+            let mut session = coop_session(map, &setup)?;
+            if let Some((index, _)) = peer {
+                session.local_player_index = index.parse()?;
+                ensure!(
+                    session.local_player_index < session.humans.len(),
+                    "invalid local seat"
+                );
+            }
+            additions = setup
+                .code
+                .iter()
+                .map(|path| map_code(path))
+                .collect::<Result<_>>()?;
+            descriptor = MatchLaunchDescriptor::from_resolved(session)
+                .map_err(anyhow::Error::msg)?
+                .with_external_coop_starts();
+            map = setup
+                .map
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("non-UTF8 map path"))?;
+            if peer.is_some() {
+                SelectedScenario::Lan(&descriptor, &additions)
+            } else {
+                SelectedScenario::Battle(&descriptor, &additions)
+            }
         }
         _ => anyhow::bail!("unknown scenario kind {kind}"),
     };
@@ -69,10 +119,54 @@ fn main() -> Result<()> {
         scene.sim().session().current_house().is_some(),
         "no player house"
     );
-    for _ in 0..frames {
-        scene.tick();
+    let trace = std::env::var_os("VERA_TRACE_HOUSES").is_some();
+    if trace {
+        trace_houses(scene.sim());
     }
-    let committed = scene.sim().session().tick() - start;
+    let mut hashes = Vec::new();
+    if peer.is_some() {
+        use vera20k_core::sim::{
+            replay::{ReplayNetworkBoundary, prepare_authored_replay_world},
+            world::{FrameEffects, TickLane},
+        };
+        prepare_authored_replay_world(&mut scene.runtime.simulation);
+        scene
+            .runtime
+            .simulation
+            .hash_state_every(std::num::NonZeroU64::MIN);
+        let mut boundary = ReplayNetworkBoundary {
+            checksum: Default::default(),
+            every_frame_network: true,
+        };
+        for _ in 0..frames {
+            let frame = scene.runtime.advance_frame(
+                &[],
+                headless_scenario::SIM_TICK_MS,
+                TickLane::Ordinary,
+                &mut FrameEffects::empty().with_network_commands(&mut boundary),
+            )?;
+            ensure!(frame.tick.frame_committed, "network frame did not commit");
+            hashes.push(
+                frame
+                    .tick
+                    .state_hash
+                    .ok_or_else(|| anyhow::anyhow!("missing state hash"))?,
+            );
+        }
+    } else {
+        for i in 0..frames {
+            scene.tick();
+            if trace && matches!(i, 0 | 4 | 20 | 45 | 89 | 90) {
+                trace_houses(scene.sim());
+            }
+        }
+    }
+    let committed = scene
+        .sim()
+        .session()
+        .tick()
+        .checked_sub(start)
+        .ok_or_else(|| anyhow::anyhow!("scenario clock went backwards"))?;
     let rules = &scene.runtime.resources.rules;
     println!(
         "{}",
@@ -80,7 +174,10 @@ fn main() -> Result<()> {
             "map":map, "rules":assets.ini_roots().rules(), "ares":rules.ares(), "phobos":rules.phobos(),
             "houses":scene.sim().houses().len(), "theater":scene.map.header.theater,
             "triggers":scene.map.ini.section_or_empty("Triggers").entry_count(),
-            "frames":committed,
+            "frames":committed, "lockstep":hashes, "outcome":format!("{:?}",scene.sim().session().outcome_request()),
+            "defeated":scene.sim().local_player_defeated(),
+            "globals":scene.sim().global_variables().iter().enumerate().filter_map(|(i,v)|v.then_some(i)).collect::<Vec<_>>(),
+            "mode_trigger":scene.map.ini.section_or_empty("Triggers").is_present("MODEINT1"),
         })
     );
     ensure!(
@@ -88,4 +185,108 @@ fn main() -> Result<()> {
         "only {committed}/{frames} frames advanced"
     );
     Ok(())
+}
+
+/// Pick the first permitted sides, colours and free starts. These are local
+/// headless seats, with no transport or user orders.
+fn coop_session(map: &str, setup: &ClientCoop) -> Result<SkirmishLaunchSession> {
+    let difficulty = match setup.difficulty {
+        0 => AiDifficulty::Hard,
+        1 => AiDifficulty::Normal,
+        _ => AiDifficulty::Easy,
+    };
+    let country = |index: u8| LaunchCountry::from_country_index(u32::from(index));
+    let enemies: Vec<_> = setup
+        .opponents
+        .iter()
+        .map(|seat| (country(seat.country), difficulty))
+        .collect();
+    let mut session = headless_scenario::battle_session(map, &enemies);
+    session.mode.override_file.clear();
+    // Co-op allies may deliberately share the player's color. The catalog
+    // specifies the excluded player colors separately from the AI roster.
+    let mut colors = setup
+        .colors
+        .iter()
+        .copied()
+        .filter(|c| !setup.excluded_colors.contains(c));
+    let countries: Vec<_> = (0..setup.side_count)
+        .filter(|c| !setup.excluded_countries.contains(c))
+        .collect();
+    ensure!(!countries.is_empty(), "No eligible player countries");
+    let mut starts = (0..8).filter(|s| !setup.opponents.iter().any(|seat| seat.start == *s));
+    let template = session.humans.remove(0);
+    for index in 0..setup.players {
+        let mut human = template.clone();
+        human.name = format!("Player{}", index + 1);
+        human.raw_slot_index = Some(index);
+        human.slot.country = country(countries[usize::from(index) % countries.len()]);
+        human.slot.color_index = colors
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("No eligible player color"))?;
+        human.slot.team = LaunchTeam::Team(0);
+        human.slot.start_position = LaunchStartPosition::Position(
+            starts
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("No free start"))?,
+        );
+        session.humans.push(human);
+    }
+    for (i, (ai, seat)) in session
+        .opponents
+        .iter_mut()
+        .zip(&setup.opponents)
+        .enumerate()
+    {
+        ai.raw_slot_index = setup.players + i as u8;
+        ai.team = LaunchTeam::Team(u8::from(!seat.allied));
+        ai.start_position = LaunchStartPosition::Position(seat.start);
+        ai.color_index = seat.color;
+    }
+    let o = &mut session.options;
+    o.unit_count = setup.unit_count.unwrap_or(o.unit_count);
+    o.starting_credits = setup.credits.unwrap_or(o.starting_credits);
+    o.tech_level = setup.tech_level.unwrap_or(o.tech_level);
+    o.short_game = setup.short_game.unwrap_or(o.short_game);
+    o.crates = setup.crates.unwrap_or(o.crates);
+    o.mcv_redeploy = setup.redeploy.unwrap_or(o.mcv_redeploy);
+    o.build_off_ally = setup.build_off_ally.unwrap_or(o.build_off_ally);
+    Ok(session)
+}
+
+fn map_code(path: &Path) -> Result<IniFile> {
+    let mut bytes = vera20k_core::util::content_crypt::read_bounded(path, 4 * 1024 * 1024)?;
+    bytes.push(b'\n');
+    let ini = IniFile::from_bytes(&bytes)?;
+    for section in ini.section_names() {
+        ensure!(
+            !section.to_ascii_lowercase().starts_with("replacemap")
+                && !section.eq_ignore_ascii_case("GameModeIncludes"),
+            "Unsupported map code section {section}"
+        );
+    }
+    Ok(ini)
+}
+
+fn trace_houses(sim: &vera20k_core::sim::world::Simulation) {
+    eprintln!("frame={}", sim.session().tick());
+    for house in sim.houses().in_order().filter(|h| !h.multiplay_passive()) {
+        let mut types = std::collections::BTreeMap::new();
+        for entity in sim
+            .entities()
+            .values_sorted()
+            .filter(|e| e.owner() == house.name() && sim.entities().is_object_alive(e.stable_id()))
+        {
+            *types
+                .entry(sim.interner().resolve(entity.type_ref()))
+                .or_insert(0) += 1;
+        }
+        eprintln!(
+            "{} human={} defeated={} {:?}",
+            sim.interner().resolve(house.name()),
+            house.is_human(),
+            house.is_defeated(),
+            types
+        );
+    }
 }

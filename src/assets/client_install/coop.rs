@@ -1,0 +1,286 @@
+//! External launcher co-op metadata. This is separate from the ordinary
+//! skirmish catalog: an authored opponent must never become an open slot.
+use super::{ClientIni, canonical, read_mode, resolve_file};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub struct CoopHouse {
+    pub country: u8,
+    pub color: u8,
+    pub start: u8,
+    pub allied: bool,
+}
+
+#[derive(Debug)]
+pub struct ClientCoop {
+    pub map: PathBuf,
+    pub code: Vec<PathBuf>,
+    pub players: u8,
+    pub opponents: Vec<CoopHouse>,
+    pub side_count: u8,
+    pub colors: Vec<u8>,
+    pub excluded_countries: Vec<u8>,
+    pub excluded_colors: Vec<u8>,
+    pub unit_count: Option<i32>,
+    pub credits: Option<i32>,
+    pub difficulty: u8,
+    pub short_game: Option<bool>,
+    pub crates: Option<bool>,
+    pub redeploy: Option<bool>,
+    pub build_off_ally: Option<bool>,
+    pub tech_level: Option<i32>,
+}
+
+impl ClientCoop {
+    /// Resolve an explicit physical map, including unlisted maps for diagnostics.
+    /// Only the catalog can supply the mode and its relative map code path.
+    pub fn read(root: &Path, name: &str, mode: &str) -> Result<Self, String> {
+        let root = canonical(root)?;
+        let required = |path: &str| {
+            resolve_file(&root, path)?.ok_or_else(|| format!("Missing client file: {path}"))
+        };
+        let defs = ClientIni::read(&required("Resources/ClientDefinitions.ini")?)?;
+        let catalog = ClientIni::read(&required(
+            defs.value("Settings", "MPMapsPath")
+                .unwrap_or("INI/MPMaps.ini"),
+        )?)?;
+        let map = required(name)?;
+        let (section, ext) = name.rsplit_once('.').ok_or("Missing map extension")?;
+        if !ext.eq_ignore_ascii_case(defs.value("Settings", "MapFileExtension").unwrap_or("map")) {
+            return Err(format!("Unexpected client map extension: {ext}"));
+        }
+        let section = section.replace('/', "\\");
+        let key = section.as_str();
+        if !catalog.enabled(key, "IsCoopMission")
+            || !catalog
+                .value(key, "GameModes")
+                .is_some_and(|v| v.split(',').any(|s| s.trim().eq_ignore_ascii_case(mode)))
+        {
+            return Err(format!("{name} has no co-op mode {mode}"));
+        }
+        let code = read_mode(&root, &catalog, mode)?
+            .ok_or_else(|| format!("Missing map code for {mode}"))?
+            .map_code;
+        let numbers = |field: &str| -> Result<Vec<u8>, String> {
+            catalog
+                .value(key, field)
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|v| v.parse().map_err(|_| format!("Invalid {field}: {v}")))
+                .collect()
+        };
+        let number = |field: &str| {
+            catalog
+                .value(key, field)
+                .filter(|s| *s != "-1")
+                .map(|s| {
+                    s.parse::<i32>()
+                        .map_err(|_| format!("Invalid {field}: {s}"))
+                })
+                .transpose()
+        };
+        let players = number("MinPlayers")?.unwrap_or(1);
+        if !(1..=8).contains(&players) {
+            return Err(format!("Invalid co-op player count: {players}"));
+        }
+        let mut opponents = Vec::new();
+        for (prefix, allied) in [("AllyHouse", true), ("EnemyHouse", false)] {
+            for i in 0..8 {
+                let field = format!("{prefix}{i}");
+                let Some(value) = catalog.value(key, &field) else {
+                    continue;
+                };
+                let fields = value
+                    .split(',')
+                    .map(|f| f.trim().parse::<u8>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| format!("Invalid {field}: {value}"))?;
+                let &[country, color, start] = fields.as_slice() else {
+                    return Err(format!("Invalid {field}: {value}"));
+                };
+                // Keep duplicate requests. The native start table assigns the last
+                // claimant and its chooser places the other house.
+                if start >= 8 {
+                    return Err(format!("Invalid co-op start in {field}: {value}"));
+                }
+                opponents.push(CoopHouse {
+                    country,
+                    color,
+                    start,
+                    allied,
+                });
+            }
+        }
+        if opponents.len() + players as usize > 8 {
+            return Err("Too many co-op houses".into());
+        }
+        let forced_value = |field: &str| {
+            [key, mode]
+                .into_iter()
+                .find_map(|section| catalog.value(catalog.value(section, "ForcedOptions")?, field))
+        };
+        let forced = |field: &str| {
+            forced_value(field)
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "1"))
+        };
+        let mut code: Vec<_> = code.into_iter().collect();
+        let mut credits = number("Credits")?;
+        let mut unit_count = number("UnitCount")?;
+        let mut tech_level = None;
+        let mut side_count = 10;
+        let mut colors = Vec::new();
+        if let Some(path) = resolve_file(&root, "Resources/GameOptions.ini")? {
+            let options = ClientIni::read(&path)?;
+            if let Some(names) = options.value("General", "Sides") {
+                side_count =
+                    u8::try_from(names.split(',').count()).map_err(|_| "Too many client sides")?;
+            }
+            for (_, value) in options.entries("MPColors") {
+                let index = value
+                    .split(',')
+                    .nth(3)
+                    .and_then(|s| s.trim().parse::<u8>().ok())
+                    .filter(|n| *n < 30)
+                    .ok_or_else(|| format!("Invalid client color: {value}"))?;
+                if !colors.contains(&index) {
+                    colors.push(index);
+                }
+            }
+            for field in options.0.keys() {
+                let Some(value) = forced_value(field) else {
+                    continue;
+                };
+                if let Some(path) = options.value(field, "CustomIniPath")
+                    && forced(field) == Some(true)
+                    && !path.is_empty()
+                {
+                    code.push(required(path)?);
+                    if code.len() > 32 {
+                        return Err("Too many co-op additions".into());
+                    }
+                }
+                let Some(items) = options.value(field, "Items") else {
+                    continue;
+                };
+                let Some(write) = options.value(field, "DataWriteMode") else {
+                    continue;
+                };
+                if !matches!(write.to_ascii_lowercase().as_str(), "mapcode" | "string") {
+                    continue;
+                }
+                let item = value
+                    .parse()
+                    .ok()
+                    .and_then(|i| items.split(',').nth(i))
+                    .map(str::trim)
+                    .ok_or_else(|| format!("Invalid {field} selection {value}"))?;
+                if write.eq_ignore_ascii_case("mapcode") {
+                    if !item.is_empty() {
+                        code.push(required(item)?);
+                    }
+                } else {
+                    let dest = match options.value(field, "SpawnIniOption") {
+                        Some("Credits") => &mut credits,
+                        Some("UnitCount") => &mut unit_count,
+                        Some("TechLevel") => &mut tech_level,
+                        _ => continue,
+                    };
+                    if dest.is_none() {
+                        *dest = Some(
+                            item.parse()
+                                .map_err(|_| format!("Invalid {field} value {item}"))?,
+                        );
+                    }
+                }
+                if code.len() > 32 {
+                    return Err("Too many co-op additions".into());
+                }
+            }
+        }
+        if colors.is_empty() {
+            colors.extend(0..8);
+        }
+        let difficulty = catalog
+            .value(mode, "CoopDifficultyLevel")
+            .unwrap_or("1")
+            .parse::<u8>()
+            .map_err(|_| "Invalid co-op difficulty")?;
+        if difficulty > 2 {
+            return Err("Invalid co-op difficulty".into());
+        }
+        Ok(Self {
+            map,
+            code,
+            players: players as u8,
+            opponents,
+            side_count,
+            colors,
+            excluded_countries: numbers("DisallowedPlayerSides")?,
+            excluded_colors: numbers("DisallowedPlayerColors")?,
+            unit_count,
+            credits,
+            difficulty,
+            short_game: forced("chkShortGame"),
+            crates: forced("chkCrates"),
+            redeploy: forced("chkRedeplMCV"),
+            build_off_ally: forced("chkBuildOffAlly"),
+            tech_level,
+        })
+    }
+}
+
+#[cfg(all(test, tests_assets))]
+mod tests {
+    use super::*;
+    use crate::assets::asset_manager::test_support::TestDirectory;
+
+    #[test]
+    fn client_coop_preserves_reserved_starts_and_mode_overrides() {
+        let dir = TestDirectory::new("coop-catalog");
+        for folder in ["Resources", "INI/Map Code", "Maps/Coop"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        let write = |path, text| std::fs::write(dir.path().join(path), text).unwrap();
+        write(
+            "Resources/ClientDefinitions.ini",
+            "[Settings]\nMPMapsPath=INI\\Lists.ini\n",
+        );
+        write(
+            "Resources/GameOptions.ini",
+            "[General]\nSides=East,West\n[MPColors]\nBlue=0,0,255,3\n[cmbCredits]\nItems=2000,500\nDataWriteMode=String\nSpawnIniOption=Credits\n",
+        );
+        write("INI/Map Code/Hard.ini", "[General]\nTeamRetaliate=no\n");
+        write("Maps/Coop/Island.map", "[Basic]\n");
+        let catalog = "[Hard]\nCoopDifficultyLevel=0\nCustomIniPath=INI\\Hard.ini\nForcedOptions=Defaults\n[Defaults]\nchkShortGame=yes\ncmbCredits=1\n[Settings]\nchkShortGame=no\n[Maps\\Coop\\Island]\nGameModes=Hard\nIsCoopMission=true\nMinPlayers=2\nUnitCount=0\nDisallowedPlayerSides=0,2,\nForcedOptions=Settings\nAllyHouse0=4,7,2\nEnemyHouse0=3,1,3\n";
+        write("INI/Lists.ini", catalog);
+        let read = || ClientCoop::read(dir.path(), "Maps/Coop/Island.map", "Hard");
+        let setup = read().unwrap();
+        assert_eq!(setup.players, 2);
+        assert_eq!(setup.side_count, 2);
+        assert_eq!(setup.colors, [3]);
+        assert_eq!(setup.short_game, Some(false));
+        assert_eq!(setup.credits, Some(500));
+        assert_eq!(setup.unit_count, Some(0));
+        assert_eq!(setup.excluded_countries, [0, 2]);
+        assert_eq!(setup.difficulty, 0);
+        assert!(setup.opponents[0].allied);
+        assert_eq!(setup.opponents[1].start, 3);
+        assert!(setup.code[0].ends_with("INI/Map Code/Hard.ini"));
+        assert!(ClientCoop::read(dir.path(), "../Island.map", "Hard").is_err());
+        assert!(ClientCoop::read(dir.path(), "Maps/Coop/Island.map", "Other").is_err());
+        std::fs::write(
+            dir.path().join("INI/Lists.ini"),
+            catalog.replace("3,1,3", "3,1,2"),
+        )
+        .unwrap();
+        assert_eq!(read().unwrap().opponents[1].start, 2);
+        std::fs::write(
+            dir.path().join("INI/Lists.ini"),
+            catalog.replace("3,1,3", "3,1,8"),
+        )
+        .unwrap();
+        assert!(read().is_err());
+    }
+}
