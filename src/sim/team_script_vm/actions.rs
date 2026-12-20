@@ -311,7 +311,7 @@ impl SimTeamActions for Simulation {
     /// destroys the team; the mission target and move target are cleared.
     /// Otherwise the move target falls back to the mission target. Stock
     /// actions outside `0..=0x40` do nothing; a game Ares plays in also
-    /// admits 68, and a Phobos game admits its attack actions 10000..=10017,
+    /// admits 67 and 68. Phobos adds ammo waits (73/10101), attacks 10000..=10017,
     /// its move actions 10050..=10061, the move tuners 12001/12002,
     /// `WaitIfNoTarget` (12000) and `ForceGlobalOnlyTargetHouseEnemy` (14004).
     /// Returns `true` when the script step destroyed the team or ran an action
@@ -423,8 +423,7 @@ impl SimTeamActions for Simulation {
                 argument: 0,
             },
         );
-        if action.action_id as u32 > 0x40
-            && !(rules.ares() && action.action_id == 68)
+        if !action_is_ported(action.action_id, rules.ares())
             && !(rules.phobos() && phobos_attack::is_phobos_script_action(action.action_id))
         {
             return false;
@@ -499,6 +498,60 @@ impl SimTeamActions for Simulation {
                 registry,
                 frame_effects,
             ),
+            // Phobos 0.2 script 73 and its renumbered equivalent 10101.
+            // Only the first member still reloading issues a return order.
+            73 | 10101 => {
+                let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
+                    return;
+                };
+                let members: Vec<_> = team.members().collect();
+                for member in members {
+                    let Some((entity, core)) = self.entities().get_with_core(member) else {
+                        continue;
+                    };
+                    if !core.is_alive()
+                        || core.status().in_limbo()
+                        || (action.action_id == 10101
+                            && (!core.status().is_object_alive() || entity.sinking().is_active()))
+                    {
+                        continue;
+                    }
+                    let Some(ty) = self.interner().object_type(entity.type_ref(), rules) else {
+                        continue;
+                    };
+                    if ty.ammo <= 0 || member_ammo(entity, ty) >= ty.ammo {
+                        continue;
+                    }
+                    if entity.category() != EntityCategory::Aircraft {
+                        if ty.reload != 0 {
+                            return;
+                        }
+                        continue;
+                    }
+                    if ty.airport_bound {
+                        let flying = crate::sim::movement::air_movement::current_fly_height(
+                            entity,
+                            core.status().on_bridge(),
+                            self.resolved_terrain(),
+                        ) > 0;
+                        self.team_member_clear_target(member, rules);
+                        if flying
+                            && self.entities().current_mission(member) != Some(MissionType::Enter)
+                        {
+                            self.team_member_queue_mission_starting(
+                                member,
+                                MissionType::Enter,
+                                rules,
+                            );
+                        }
+                        self.apply_call_follow_ups(rules, frame_effects);
+                        return;
+                    }
+                }
+                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
+                    team.advance_pending = true;
+                }
+            }
             12000 => self.team_action_phobos_wait_if_no_target(team_id, action.argument),
             12001 => {
                 self.team_action_phobos_modify_target_distance(team_id, action.argument, rules)
