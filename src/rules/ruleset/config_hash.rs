@@ -1297,6 +1297,9 @@ impl RuleSet {
             b"phobos-ammo-add-on-deploy-v1".hash(&mut hasher);
             deploy_ammo.hash(&mut hasher);
         }
+        if self.phobos && self.general.disable_phobos_action_506 {
+            b"phobos-no-action-506-v1".hash(&mut hasher);
+        }
         // Phobos `FootExt::CannotMove`: `Speed=0` makes a Vehicle stationary.
         // Only a Phobos game reaches the behaviour, so a stock game keeps its
         // earlier digest even when a retail type happens to have Speed 0.

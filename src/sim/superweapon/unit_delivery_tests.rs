@@ -459,6 +459,38 @@ fn phobos_waypoint_launch_preserves_recharge_and_delivers_without_grant() {
 }
 
 #[test]
+fn phobos_waypoint_launch_can_use_the_legacy_dispatch_without_editing_the_map() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let legacy = rules("[General]\nPhobos=yes\nVera.DisablePhobosAction506=yes\n");
+    assert!(legacy.phobos() && legacy.general.disable_phobos_action_506);
+    // Keep source_ini_hash identical to isolate the resolved compatibility bit.
+    let mut modern = legacy.clone();
+    modern.general.disable_phobos_action_506 = false;
+    assert_ne!(
+        modern.simulation_config_hash(),
+        legacy.simulation_config_hash()
+    );
+    let mut sim = world(&legacy);
+    sim.session
+        .install_waypoints(&crate::map::waypoints::parse_waypoints(&IniFile::from_str(
+            "[Waypoints]\n14=10012\n",
+        )));
+    assert!(!waypoint_action(&mut sim, &legacy, "0,-2,14"));
+    assert!(sim.unit_deliveries.pending.is_empty());
+    assert!(waypoint_action(&mut sim, &modern, "0,-2,14"));
+    assert_eq!(sim.unit_deliveries.pending.len(), 1);
+
+    let configured = rules("[General]\nPhobos=no\nVera.DisablePhobosAction506=yes\n");
+    assert!(!configured.phobos());
+    let mut off = configured.clone();
+    off.general.disable_phobos_action_506 = false;
+    assert_eq!(
+        off.simulation_config_hash(),
+        configured.simulation_config_hash()
+    );
+}
+
+#[test]
 fn phobos_waypoint_launch_rejects_bad_targets_and_respects_the_game_switch() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let mut rules = rules("");

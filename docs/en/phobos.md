@@ -353,3 +353,16 @@ for the superweapon type, including the Ares switch for UnitDelivery.
 See the [Phobos mapping guide](https://phobos.readthedocs.io/en/latest/AI-Scripting-and-Mapping.html)
 and [TActionExt](https://github.com/Phobos-developers/Phobos/blob/develop/src/Ext/TAction/Body.cpp)
 for the action format and launch sequence.
+
+### Older Phobos releases
+
+For a mod using Phobos 0.2.2.2, set `Vera.DisablePhobosAction506=yes`
+under `[General]` on every peer. The setting is off by default. It leaves
+action 506 to the ordinary unhandled-action path, so later actions in the
+same trigger still run. It neither edits the map nor disables other Phobos
+features. The resolved option enters the simulation digest when Phobos
+is active.
+
+The [0.2.2.2 action dispatcher](https://github.com/Phobos-developers/Phobos/blob/v0.2.2.2/src/Ext/TAction/Body.cpp)
+and [hook](https://github.com/Phobos-developers/Phobos/blob/v0.2.2.2/src/Ext/TAction/Hooks.cpp)
+leave this action to the host. The option covers only this action.

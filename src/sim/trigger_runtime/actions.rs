@@ -416,7 +416,9 @@ impl Simulation {
         let sound = action.sound.as_ref();
         let action = &action.entry;
         match action.kind {
-            506 if rules.phobos() => {
+            // v0.2.2.2 TActionExt::Execute does not claim 506. Let the
+            // normal unhandled action path run, preserving sibling actions.
+            506 if rules.phobos() && !rules.general.disable_phobos_action_506 => {
                 self.phobos_waypoint_launch(action, rules, overlay_registry, frame_effects);
                 // Phobos treats an unavailable waypoint or launcher as handled.
             }
