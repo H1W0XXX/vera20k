@@ -223,6 +223,10 @@ pub trait TeamRoster: Any + Send + Sync {
     fn team_of(&self, entity_id: u64) -> Option<u64>;
     /// The member's team and whether its TeamType is `IsBaseDefense=`.
     fn team_for_member(&self, entity_id: u64) -> Option<(u64, bool)>;
+    /// A formed team is moving this unit through waypoints to a scripted Deploy.
+    fn member_moving_to_deploy(&self, _entity_id: u64) -> bool {
+        false
+    }
     /// Whether the member's team avoids threats on its paths.
     fn member_avoids_threats(&self, entity_id: u64) -> bool;
     /// The member's team's leaving-map byte; `None` outside a team.

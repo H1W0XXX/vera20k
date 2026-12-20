@@ -1022,7 +1022,11 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.ext_modules,
                 id,
                 rules,
-            ) {
+            ) && !sim.team_script_vm.member_moving_to_deploy(id)
+            {
+                // A waypoint arrival can idle the MCV before Coordinate_Move
+                // advances the script. Auto-unloading here would make the
+                // team wait for Unload forever on a blocked intermediate cell.
                 // `Queue_Mission(0x10, 0)` at `0x00740A19`, then the Guard
                 // epilogue `0x00740A1F`.
                 MissionHandlerEvaluation::queue(

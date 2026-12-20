@@ -1818,6 +1818,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn mcv_guard_defers_only_on_a_waypoint_route_to_deploy() {
+        use crate::sim::teams::TeamRoster;
+        let mut vm = TeamScriptVm::default();
+        let script = InternedId::from_index(7);
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                action(3, 12),
+                action(3, 95),
+                action(9, 0),
+                action(3, 1),
+                action(5, 3),
+                action(9, 0),
+            ],
+        });
+        let team = vm.create_team(InternedId::from_index(1), script, vec![50], 0);
+        assert!(!vm.member_moving_to_deploy(51));
+        for cursor in [-1, 0, 1, 2, 3, 4, 5, 6] {
+            vm.teams.get_mut(&team).unwrap().cursor = cursor;
+            assert_eq!(vm.member_moving_to_deploy(50), matches!(cursor, 0 | 1));
+        }
+        let state = vm.teams.get_mut(&team).unwrap();
+        state.cursor = 0;
+        state.suspended = true;
+        assert!(!vm.member_moving_to_deploy(50));
+        let state = vm.teams.get_mut(&team).unwrap();
+        state.suspended = false;
+        state.formed = false;
+        assert!(!vm.member_moving_to_deploy(50));
+    }
+
     /// Phobos `LastKillWasTeamTarget` is armed only when the killer's team
     /// focus is the victim, and the attack action consumes it once.
     #[test]

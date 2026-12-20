@@ -111,6 +111,23 @@ impl TeamRoster for TeamScriptVm {
         Self::team_for_member(self, entity_id)
     }
 
+    fn member_moving_to_deploy(&self, entity_id: u64) -> bool {
+        let Some(team) = self.teams.of_member(entity_id) else {
+            return false;
+        };
+        if team.is_suspended() || self.waypoint_of(team).is_none() {
+            return false;
+        }
+        // waypoint_of checked the formed team, script and current action 3.
+        // Stop at the first different order: a later loop or guard may
+        // hand the vehicle back to autonomous AI before any deployment.
+        self.definitions
+            .script(team.script_id())
+            .and_then(|script| script.actions.get(team.cursor() as usize..))
+            .and_then(|orders| orders.iter().find(|order| order.action_id != 3))
+            .is_some_and(|order| order.action_id == 9)
+    }
+
     fn member_avoids_threats(&self, entity_id: u64) -> bool {
         Self::member_avoids_threats(self, entity_id)
     }
