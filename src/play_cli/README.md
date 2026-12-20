@@ -231,6 +231,22 @@ The interner is diagnostic only and is outside the state hash. A
 replay has no live packets, so compare its components separately from
 peer checks. The JSON Lines control protocol on stdout is unchanged.
 
+For a frame-count run other than `udp:`, use these optional stderr reports
+to check the data actually loaded for the selected map. Both leave stdout
+and gameplay unchanged.
+
+- `VERA_TRACE_ARMOR=WH1,WH2` reports an `armor` JSON record for every object
+  type with its authored armor name and final bound index. One `versus`
+  record gives the multiplier and fire, retaliation and acquisition rules
+  for each used index against the named warheads. An unknown warhead fails
+  the report. An index of zero can mean either the stock `none` armor or a
+  name the current rules pass did not resolve.
+- `VERA_TRACE_MISSION_TEXT=1` lists admitted CSF supplements and reports one
+  `message` per parsed message or timer caption (11 or 103) on a trigger.
+  The slot is zero-based. `chars` is the number of characters after trimming,
+  zero for blank text and null for a missing label. This enumerates potential
+  references, including disabled triggers. It does not prove they fired.
+
 The solo campaign supports `mission:easy`, `mission:normal` and
 `mission:hard`. Plain `mission` starts at normal difficulty. For these
 standalone starts, the JSON field `campaign_rows` reports the actual human

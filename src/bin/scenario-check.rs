@@ -264,6 +264,33 @@ fn main() -> Result<()> {
             Outcome::Failed(error) => Err(anyhow::Error::msg(error)),
         };
     };
+    if std::env::var_os("VERA_TRACE_MISSION_TEXT").is_some() {
+        let (table, supplements) =
+            vera20k_core::assets::csf_file::CsfFile::load_active(assets.ships_ares(), |name| {
+                assets.get_ref(name)
+            })
+            .context("loading mission text for the action report")?;
+        eprintln!("supplements {}", serde_json::to_string(&supplements)?);
+        let mut triggers: Vec<_> = scene.map.triggers.keys().collect();
+        triggers.sort_unstable();
+        for id in triggers {
+            let Some(actions) = scene.map.actions.get(id) else {
+                continue;
+            };
+            for (slot, action) in actions.entries().iter().enumerate() {
+                if !matches!(action.kind, 11 | 103) {
+                    continue;
+                }
+                let label = action.csf_label();
+                let chars = table.get(label).map(|s| s.trim().chars().count());
+                let record = serde_json::json!({
+                    "trigger": id, "slot": slot, "action": action.kind,
+                    "label": label, "chars": chars,
+                });
+                eprintln!("message {record}");
+            }
+        }
+    }
     let start = scene.sim().session().tick();
     ensure!(
         scene.sim().session().current_house().is_some(),
@@ -371,6 +398,43 @@ fn main() -> Result<()> {
     let launches = launch_counts(sim);
     let rules = &scene.runtime.resources.rules;
     let options = sim.session().game_options();
+    // Inspect the live bindings after all rules, mode and scenario passes.
+    // An earlier pass can report an unknown name before the registry is ready.
+    if let Ok(list) = std::env::var("VERA_TRACE_ARMOR") {
+        let mut warheads = Vec::new();
+        for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let warhead = rules
+                .warhead(name)
+                .with_context(|| format!("unknown trace warhead {name}"))?;
+            warheads.push((name, warhead));
+        }
+        let mut interactions = std::collections::BTreeMap::new();
+        for object in rules.all_objects() {
+            let armor = object.armor_id();
+            let index = armor.index();
+            let binding = serde_json::json!({
+                "object": object.id, "armor": object.armor, "index": index,
+            });
+            eprintln!("armor {binding}");
+            interactions.entry(index).or_insert_with(|| {
+                let mut effects = std::collections::BTreeMap::new();
+                for &(name, warhead) in &warheads {
+                    let effect = warhead.interaction(armor);
+                    effects.insert(
+                        name,
+                        serde_json::json!({
+                            "multiplier": f64::from_bits(effect.multiplier().bits()),
+                            "fire": effect.can_fire(),
+                            "retaliate": effect.can_retaliate(),
+                            "acquire": effect.can_passively_acquire(),
+                        }),
+                    );
+                }
+                effects
+            });
+        }
+        eprintln!("versus {}", serde_json::to_string(&interactions)?);
+    }
     let mut checked_types = std::collections::BTreeMap::new();
     if let Ok(types) = std::env::var("VERA_TRACE_RULE_TYPES") {
         for name in types.split(',').map(str::trim).filter(|s| !s.is_empty()) {
