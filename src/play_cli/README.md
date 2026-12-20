@@ -274,6 +274,20 @@ the resulting simulation state too. The ordinary build omits this recorder.
 The dev trigger trace includes the authored Triggers, Events and Actions rows
 when available. The simulation still uses its parsed trigger records.
 
+For a local fixed-length run (mission, battle or co-op), `VERA_TRACE_FLOW=225`
+adds parsed trigger definitions and map team, script, task force and house
+rows on stderr. It samples the initial, first and last states and every 225
+iterations. Supply any positive interval. Each JSON line starts with its
+record type. The house record includes the live AI plan, selected building,
+credits, effective power and on-map structures with installed upgrades.
+The teams record gives the team ID, type, script, cursor, formation and
+suspension state and member count. The deploy record gives the tick, ID,
+type, owner, cell X and Y, building type and self-deployment site refusal.
+A refused footprint can change as units move. A sampled cursor does not
+prove the order completed. Pair this with the trigger trace to examine
+ownership transfers and the progress of the base after a handoff.
+This option needs dev overlays and does not inspect live network sessions.
+
 With dev overlays, `VERA_TRACE_ACTOR` names one or more comma-separated
 object types. In local `play` mode both diagnostics run inside each tick
 request and write to stderr, leaving the JSON Lines response stream

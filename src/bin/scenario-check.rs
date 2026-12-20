@@ -1,4 +1,7 @@
 //! Exercise a selected mod's scenario bootstrap and first simulation frames.
+#[cfg(feature = "dev-overlays")]
+#[path = "scenario_check/flow.rs"]
+mod flow;
 #[path = "scenario_check/loopback.rs"]
 mod loopback;
 use anyhow::{Context, Result, ensure};
@@ -305,6 +308,17 @@ fn main() -> Result<()> {
             }
         }
     }
+    #[cfg(feature = "dev-overlays")]
+    let flow_interval = std::env::var("VERA_TRACE_FLOW")
+        .ok()
+        .map(|s| s.parse::<std::num::NonZeroU32>())
+        .transpose()
+        .context("VERA_TRACE_FLOW requires a positive sampling interval")?;
+    #[cfg(feature = "dev-overlays")]
+    if flow_interval.is_some() {
+        flow::definitions(&scene.map);
+        flow::snapshot(scene.sim(), &scene.runtime.resources.rules);
+    }
     let start = scene.sim().session().tick();
     ensure!(
         scene.sim().session().current_house().is_some(),
@@ -366,6 +380,10 @@ fn main() -> Result<()> {
             )?;
             #[cfg(feature = "dev-overlays")]
             diagnostics.drain(&mut scene.runtime.simulation, &scene.map.ini)?;
+            #[cfg(feature = "dev-overlays")]
+            if flow_interval.is_some_and(|n| i == 0 || i + 1 == frames || (i + 1) % n.get() == 0) {
+                flow::snapshot(scene.sim(), &scene.runtime.resources.rules);
+            }
             effect_count += step.trigger_effects.len();
             for effect in step.trigger_effects {
                 if let TriggerEffect::LocalizedMessage { csf_label } = effect {
