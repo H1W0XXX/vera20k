@@ -264,7 +264,7 @@ and superweapon type at the end of the run. These counts include launches
 from all sources. Compare them with an unchanged map when testing a
 specific trigger in a separate copy.
 
-For a local frame-count run with a trigger trace, build `scenario-check`
+For trigger traces in a local frame-count or local `play` run, build `scenario-check`
 with `--features dev-overlays` and set `VERA_TRACE_TRIGGERS=1`. Each
 `spring ` line on standard error carries one JSON record with the frame,
 trigger ID, caller, object, cell and dispatched action results. A handled
@@ -274,7 +274,10 @@ the resulting simulation state too. The ordinary build omits this recorder.
 The dev trigger trace includes the authored Triggers, Events and Actions rows
 when available. The simulation still uses its parsed trigger records.
 
-With dev overlays, `VERA_TRACE_ACTOR` names an object type. Every 15
+With dev overlays, `VERA_TRACE_ACTOR` names one or more comma-separated
+object types. In local `play` mode both diagnostics run inside each tick
+request and write to stderr, leaving the JSON Lines response stream
+unchanged. Network peers do not install these hooks. Every 15
 simulation frames the checker shows its position, health, attackers and
 live team script line. `VERA_TRACE_SECTIONS` takes comma-separated section
 names to inspect the authored map orders alongside that trace.

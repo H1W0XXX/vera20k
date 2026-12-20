@@ -405,3 +405,24 @@ fn offline_session_rejects_network_attachment() {
     assert!(game.take_recording().is_none());
     assert!(matches!(game.handle(Request::State), Event::State { .. }));
 }
+
+#[cfg(feature = "dev-overlays")]
+#[test]
+fn tracing_observes_each_step_and_preserves_protocol_output() {
+    let mut traced = session();
+    let (tx, rx) = std::sync::mpsc::channel();
+    traced.set_frame_trace(true, move |sim, springs| {
+        assert!(springs.is_empty());
+        tx.send(sim.session().tick()).unwrap();
+        Ok(())
+    });
+    let requests = b"{\"cmd\":\"tick\",\"ticks\":3}\n{\"cmd\":\"state\"}\n{\"cmd\":\"quit\"}\n";
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    let regular = protocol::run(&mut session(), Cursor::new(requests), &mut expected).unwrap();
+    let observed = protocol::run(&mut traced, Cursor::new(requests), &mut actual).unwrap();
+    assert_eq!(regular, Outcome::Finished);
+    assert_eq!(observed, regular);
+    assert_eq!(actual, expected);
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [1, 2, 3]);
+}

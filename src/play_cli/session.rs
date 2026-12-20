@@ -56,7 +56,18 @@ pub struct RecordedFrame {
     pub state_hash: Option<u64>,
 }
 
+#[cfg(feature = "dev-overlays")]
+type FrameTrace = Box<
+    dyn FnMut(
+            &Simulation,
+            &[crate::sim::trigger_runtime::TriggerSpringRecord],
+        ) -> Result<(), String>
+        + Send,
+>;
+
 pub struct Session {
+    #[cfg(feature = "dev-overlays")]
+    frame_trace: Option<FrameTrace>,
     lookup: Option<MessageLookup>,
     network: Option<Box<dyn NetworkCommandBoundary>>,
     trace_commands: bool,
@@ -157,6 +168,8 @@ impl Session {
             lookup: None,
             network: None,
             trace_commands: false,
+            #[cfg(feature = "dev-overlays")]
+            frame_trace: None,
             recording: None,
         }
     }
@@ -175,6 +188,23 @@ impl Session {
             text: self.lookup.as_ref().and_then(|lookup| lookup(&label)),
             label,
         }
+    }
+
+    /// Observe each step of a multi-tick request. Drain the optional trigger
+    /// recorder immediately so long play sessions retain no trace history.
+    #[cfg(feature = "dev-overlays")]
+    pub fn set_frame_trace(
+        &mut self,
+        springs: bool,
+        trace: impl FnMut(
+            &Simulation,
+            &[crate::sim::trigger_runtime::TriggerSpringRecord],
+        ) -> Result<(), String>
+        + Send
+        + 'static,
+    ) {
+        self.runtime.simulation.record_trigger_springs(springs);
+        self.frame_trace = Some(Box::new(trace));
     }
 
     /// Install a transport on a scenario constructed as a LAN match.
@@ -462,6 +492,17 @@ impl Session {
                     message: "headless skirmish suspended its frame".into(),
                     fatal: true,
                 };
+            }
+            #[cfg(feature = "dev-overlays")]
+            if let Some(trace) = self.frame_trace.as_mut() {
+                let sim = &mut self.runtime.simulation;
+                let (springs, _) = sim.take_trigger_trace();
+                if let Err(message) = trace(sim, &springs) {
+                    return Event::Error {
+                        message,
+                        fatal: true,
+                    };
+                }
             }
             for effect in frame.trigger_effects {
                 if let crate::sim::trigger_runtime::TriggerEffect::LocalizedMessage { csf_label } =

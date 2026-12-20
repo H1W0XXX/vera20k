@@ -79,7 +79,7 @@ wasm-threads = [
     "vera20k-headless/wasm-threads",
 ]
 # The client's Ctrl+Shift dev chord reaches simulation and utility hooks.
-dev-overlays = ["vera20k-sim/dev-overlays", "vera20k-headless/dev-overlays"]
+dev-overlays = ["vera20k-sim/dev-overlays", "vera20k-headless/dev-overlays", "vera20k-play-cli/dev-overlays"]
 # Read-only snapshots and opt-in frame timing for the browser dashboard.
 telemetry = [
     "vera20k-util/telemetry",

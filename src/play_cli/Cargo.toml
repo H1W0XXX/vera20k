@@ -22,6 +22,7 @@ path = "lib.rs"
 play-cli = ["play_cli"]
 
 [features]
+dev-overlays = ["vera20k-sim-runtime/dev-overlays"]
 wasm = [
     "vera20k-util/wasm",
     "vera20k-rules/wasm",

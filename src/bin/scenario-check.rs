@@ -220,8 +220,22 @@ fn main() -> Result<()> {
         let network = peer
             .map(|(seat, _)| loopback::connect(&mut scene, &human_names, seat, seed))
             .transpose()?;
+        #[cfg(feature = "dev-overlays")]
+        let trace = peer
+            .is_none()
+            .then(ScenarioTrace::from_env)
+            .filter(ScenarioTrace::enabled)
+            .map(|trace| (trace, scene.map.ini.clone()));
         let (mut session, ready) = Session::from_loaded(scene, map.to_owned(), seed, None, false)
             .map_err(anyhow::Error::msg)?;
+        #[cfg(feature = "dev-overlays")]
+        if let Some((trace, ini)) = trace {
+            session.set_frame_trace(trace.springs, move |sim, springs| {
+                trace
+                    .write(sim, &ini, springs)
+                    .map_err(|error| error.to_string())
+            });
+        }
         if let Some(network) = network {
             session
                 .attach_network(network)
@@ -334,13 +348,11 @@ fn main() -> Result<()> {
         }
     } else {
         #[cfg(feature = "dev-overlays")]
-        let trace_triggers = std::env::var_os("VERA_TRACE_TRIGGERS").is_some();
+        let diagnostics = ScenarioTrace::from_env();
         #[cfg(feature = "dev-overlays")]
-        if trace_triggers {
+        if diagnostics.springs {
             scene.runtime.simulation.record_trigger_springs(true);
         }
-        #[cfg(feature = "dev-overlays")]
-        let trace_actor = std::env::var("VERA_TRACE_ACTOR").ok();
         for i in 0..frames {
             use vera20k_core::sim::{
                 trigger_runtime::TriggerEffect,
@@ -353,28 +365,9 @@ fn main() -> Result<()> {
                 &mut FrameEffects::default(),
             )?;
             #[cfg(feature = "dev-overlays")]
-            if trace_triggers {
+            if diagnostics.enabled() {
                 let (springs, _) = scene.runtime.simulation.take_trigger_trace();
-                for spring in springs {
-                    let mut record = serde_json::to_value(&spring)?;
-                    for section in ["Triggers", "Events", "Actions"] {
-                        if let Some(row) = scene
-                            .map
-                            .ini
-                            .section_or_empty(section)
-                            .raw_value(&spring.trigger)
-                        {
-                            record[section] = serde_json::Value::String(row.to_owned());
-                        }
-                    }
-                    eprintln!("spring {record}");
-                }
-            }
-            #[cfg(feature = "dev-overlays")]
-            if let Some(kind) = &trace_actor
-                && i % 15 == 0
-            {
-                trace_actor_teams(scene.sim(), &scene.map.ini, kind);
+                diagnostics.write(scene.sim(), &scene.map.ini, &springs)?;
             }
             effect_count += step.trigger_effects.len();
             for effect in step.trigger_effects {
@@ -637,17 +630,69 @@ fn trace_houses(sim: &vera20k_core::sim::world::Simulation) {
     }
 }
 
+#[cfg(feature = "dev-overlays")]
+struct ScenarioTrace {
+    springs: bool,
+    actors: Vec<String>,
+}
+
+#[cfg(feature = "dev-overlays")]
+impl ScenarioTrace {
+    fn from_env() -> Self {
+        Self {
+            springs: std::env::var_os("VERA_TRACE_TRIGGERS").is_some(),
+            actors: std::env::var("VERA_TRACE_ACTOR")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.springs || !self.actors.is_empty()
+    }
+
+    fn write(
+        &self,
+        sim: &Simulation,
+        ini: &IniFile,
+        springs: &[vera20k_core::sim::trigger_runtime::TriggerSpringRecord],
+    ) -> Result<()> {
+        for spring in springs {
+            let mut record = serde_json::to_value(spring)?;
+            for section in ["Triggers", "Events", "Actions"] {
+                if let Some(row) = ini.section_or_empty(section).raw_value(&spring.trigger) {
+                    record[section] = serde_json::Value::String(row.to_owned());
+                }
+            }
+            eprintln!("spring {record}");
+        }
+        if !self.actors.is_empty() && sim.session().tick() % 15 == 1 {
+            trace_actor_teams(sim, ini, &self.actors);
+        }
+        Ok(())
+    }
+}
+
 /// Follow an objective unit and the actors targeting it during a scripted mission.
 #[cfg(feature = "dev-overlays")]
-fn trace_actor_teams(sim: &vera20k_core::sim::world::Simulation, ini: &IniFile, kind: &str) {
+fn trace_actor_teams(sim: &Simulation, ini: &IniFile, kinds: &[String]) {
     let names = sim.interner();
     let roster = sim.team_script_vm();
     let entities = sim.entities();
     let watched = entities
         .iter_with_hot()
-        .filter(|(_, e, h)| h.is_alive() && names.resolve(e.type_ref()).eq_ignore_ascii_case(kind))
+        .filter(|(_, e, h)| {
+            h.is_alive()
+                && kinds
+                    .iter()
+                    .any(|kind| names.resolve(e.type_ref()).eq_ignore_ascii_case(kind))
+        })
         .map(|(id, _, _)| id)
-        .collect::<Vec<_>>();
+        .collect::<std::collections::BTreeSet<_>>();
     for (id, e, hot) in entities.iter_with_hot() {
         let target = entities.attack_target_of(id).and_then(|t| t.object_id());
         if !watched.contains(&id) && !target.is_some_and(|t| watched.contains(&t)) {
