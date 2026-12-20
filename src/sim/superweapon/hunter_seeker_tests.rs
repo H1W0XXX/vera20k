@@ -79,3 +79,77 @@ fn hunter_seeker_is_not_admitted_without_ares() {
     ));
     assert_eq!(sim.state_hash(), before);
 }
+
+#[test]
+fn hunter_seeker_vehicle_takes_off_after_locking_on() {
+    check_hunter_launch(false);
+}
+
+#[test]
+fn hunter_seeker_vehicle_waits_for_a_late_target() {
+    check_hunter_launch(true);
+}
+
+fn check_hunter_launch(late: bool) {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (rules, mut sim, owner, sw_type) = scene_with_late_rules(
+        "[General]\nAres=yes\nHunterSeekerAscentSpeed=80\n\
+         HunterSeekerEmergeSpeed=6\nHunterSeekerDescentSpeed=6\n\
+         HunterSeekerDetonateProximity=150\nHunterSeekerDescendProximity=700\n\
+         [Seek]\nHunterSeeker.Type=FLYER\nHunterSeeker.Buildings=LAUNCHER\n\
+         [FLYER]\nHunterSeeker=yes\nFlightLevel=400\nSpeed=28\nSelectable=no\n",
+    );
+    sim.spawn_object("LAUNCHER", "Americans", 8, 10, 0, &rules)
+        .unwrap();
+    let spawn_prey = |sim: &mut Simulation| {
+        sim.spawn_object("TARGET", "Russians", 25, 10, 0, &rules)
+            .unwrap()
+    };
+    let initial = (!late).then(|| spawn_prey(&mut sim));
+    assert!(hunter_seeker::launch(
+        &mut sim,
+        &rules,
+        owner,
+        sw_type,
+        rules.super_weapon("Seek").unwrap(),
+        None,
+        &mut FrameEffects::default()
+    ));
+    let id = sim
+        .substrate
+        .entities
+        .values_sorted()
+        .find(|e| sim.interner.resolve(e.type_ref()) == "FLYER")
+        .unwrap()
+        .stable_id();
+    let position = |sim: &Simulation| {
+        crate::sim::movement::ground_pose::object_get_coords(
+            sim.substrate.entities.get(id).unwrap(),
+            sim.substrate.entities.on_bridge(id),
+            sim.map.resolved_terrain.as_ref(),
+        )
+    };
+    let start = position(&sim);
+    let step = |sim: &mut Simulation| {
+        sim.tick_air_movement_with_cell_lists_one(id, &rules, None, &mut FrameEffects::default())
+            .unwrap();
+    };
+    let prey = initial.unwrap_or_else(|| {
+        step(&mut sim);
+        assert_eq!(sim.substrate.entities.attack_target_of(id), None);
+        assert_eq!(position(&sim), start);
+        spawn_prey(&mut sim)
+    });
+    step(&mut sim);
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(id),
+        Some(crate::sim::combat::TargetKind::Entity(prey))
+    );
+    assert_eq!(position(&sim).z - start.z, 6);
+    for _ in 1..40 {
+        step(&mut sim);
+    }
+    let after = position(&sim);
+    assert_eq!(after.z - start.z, 400);
+    assert!(after.x > start.x, "{start:?} -> {after:?}");
+}

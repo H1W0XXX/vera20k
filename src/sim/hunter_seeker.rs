@@ -289,6 +289,51 @@ impl crate::sim::world::Simulation {
                 rules,
             );
         }
+        // A vehicle launched by the SW can have an attack target without
+        // ever getting an Aircraft MoveTo. Updating the tracking coordinate
+        // alone leaves Is_Moving false, so UpdateFlightMotion skips the climb.
+        // Use the regular Fly order once, including its power and warp gates,
+        // takeoff callback and tracker registration. Retry after a late lock.
+        if let Some(target) = self.substrate.entities.attack_target_of(id)
+            && self
+                .substrate
+                .entities
+                .get_with_core(id)
+                .is_some_and(|(entity, core)| {
+                    core.is_alive()
+                        && entity.category() == crate::map::entities::EntityCategory::Unit
+                        && entity
+                            .locomotor
+                            .as_ref()
+                            .and_then(|l| l.fly_runtime())
+                            .is_some_and(|fly| !fly.moving())
+                })
+        {
+            let cells = self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            if let Some(at) = crate::sim::movement::ground_pose::target_get_coords(
+                target,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                cells.as_ref(),
+            ) {
+                Self::move_air_coordinate(
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.substrate,
+                    &mut self.sound_events,
+                    &self.map.resolved_terrain,
+                    id,
+                    at,
+                    None,
+                    rules,
+                );
+            }
+        }
         true
     }
 }
