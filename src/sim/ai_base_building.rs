@@ -39,10 +39,7 @@
 //!   appending or committing bounds. Stock GADUMY gates admit Allied owners;
 //!   a Soviet/Yuri authored -3 can reach this invalid native dereference.
 //!   All fourteen stock campaign plans were read without a -3 node.
-//! - Dormant in retail data: the `PowersUpBuilding=` arms of `0x0042E820` and
-//!   `AI_Choose_Building` (`0x004FE953..0x004FEA3A`); no retail type sets the
-//!   key and VERA reads no upgrade (as `production_sell` and
-//!   `building_missions` record). The exit's `FirestormWall=` placement
+//! - The exit's `FirestormWall=` placement
 //!   after Unlimbo (`0x00445355..0x004453AE`, `0x00588570`); retail
 //!   `rulesmd.ini` sets the key on no type.
 //! - `Record_Last_Built` and Building discovery retain class-local type indices
@@ -726,10 +723,51 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
+/// A PowersUpBuilding plan entry names an existing host cell. Keep that
+/// address even when its host is missing or full, so a later node can run
+/// and rebuilding the host can make the upgrade available again. Installed
+/// upgrades survive only in the host's slots (BaseClass 0x0042E820).
+/// Ordinary building nodes use the normal placement and replan checks.
+fn planned_upgrade_ready(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    node: &BasePlanNode,
+) -> Option<bool> {
+    let ty = rules.building_type_at(node.type_or_control)?;
+    ty.building_upgrade().host()?;
+    let host = map_cell(node.packed_cell)
+        .filter(|_| node.packed_cell != 0)
+        .and_then(|(x, y)| {
+            substrate
+                .occupancy
+                .first_building_on_layer(x, y, MovementLayer::Ground)
+        });
+    Some(host.is_some_and(|id| {
+        crate::sim::building_upgrades::can_install_building_upgrade(
+            &substrate.entities,
+            interner,
+            id,
+            ty,
+            owner,
+            rules,
+        ) && substrate.entities.get(id).is_some_and(|building| {
+            !building
+                .building_upgrades()
+                .types()
+                .iter()
+                .flatten()
+                .any(|&kind| interner.resolve(kind).eq_ignore_ascii_case(&ty.id))
+        })
+    }))
+}
+
 /// Read-only counterpart of [`find_node`]'s open-node test (`wanted == -1`):
 /// whether `node` is currently unsatisfied and eligible to be built or rebuilt.
 fn node_is_open_in_plan(
     substrate: &ObjectSubstrate,
+    interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
     overlays: Option<&OverlayGrid>,
@@ -738,6 +776,9 @@ fn node_is_open_in_plan(
     node: &BasePlanNode,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
+    if let Some(ready) = planned_upgrade_ready(substrate, interner, rules, owner, node) {
+        return ready;
+    }
     if node_satisfied(substrate, overlays, rules, owner, node, registry) {
         return false;
     }
@@ -838,7 +879,7 @@ fn queue_next_planned_building(
 
     for node in house.base_plan().nodes() {
         if !node_is_open_in_plan(
-            substrate, session, houses, overlays, rules, owner, node, registry,
+            substrate, interner, session, houses, overlays, rules, owner, node, registry,
         ) {
             continue;
         }
@@ -957,7 +998,7 @@ fn can_promote_queued_building(
     }
     for node in house.base_plan().nodes() {
         if !node_is_open_in_plan(
-            substrate, session, houses, overlays, rules, owner, node, registry,
+            substrate, interner, session, houses, overlays, rules, owner, node, registry,
         ) {
             continue;
         }
@@ -2008,6 +2049,43 @@ fn exit_building_placement(
         }
         return BuildingExit::Failed;
     }
+    // An upgrade needs the occupied cell. Searching for an empty site or
+    // clearing the foundation loses the planned host. The shared Unlimbo
+    // path validates the live host, installs the upgrade and consumes the
+    // product, so it has no construction mission or slave hand-off.
+    if ty.building_upgrade().host().is_some() {
+        let Some(index) = node else {
+            return BuildingExit::Failed;
+        };
+        let packed = plan_node(&sim.houses, owner, index).packed_cell;
+        let Some((x, y)) = map_cell(packed) else {
+            return BuildingExit::Failed;
+        };
+        let z = terrain_cell_level(sim.map.resolved_terrain.as_ref(), x, y).unwrap_or(0);
+        if sim
+            .reveal_constructed_object_at_height(
+                product,
+                x,
+                y,
+                0,
+                z,
+                PlacementEvidence::EvaluateMark,
+                rules,
+                effects,
+            )
+            .is_none()
+        {
+            return BuildingExit::Failed;
+        }
+        if rules.npatch()
+            && let Some(house) = sim.houses.get_mut(&owner)
+        {
+            house
+                .ai_production_mut()
+                .release_parallel(ObjectCategory::Building, false);
+        }
+        return BuildingExit::Placed;
+    }
     let house = &sim.houses[&owner];
     let commander = house.plays_commander();
     let player_rules = house.commander_uses_player_rules(policy);
@@ -2960,8 +3038,8 @@ fn ground_reach(rules: &RuleSet, ty: &ObjectType) -> i32 {
 }
 
 /// `0x00444F65..0x004451AA`: the node's cell when it has one and
-/// [`reserved_near`] admits it (`0x00444F9B`; the `PowersUpBuilding=` arm is
-/// dormant), else a new site (`0x00444FE1`, `0x004450BD`) that the node, if
+/// [`reserved_near`] admits it (`0x00444F9B`, upgrades already handled), else
+/// a new site (`0x00444FE1`, `0x004450BD`) that the node, if
 /// any, keeps (`0x00445055`, `0x0044519F`). The site's coordinate is its
 /// centre at height 0; no ordinary site answers the null coordinate that
 /// would take the upgrade arm at `0x00445614`, so a site of (0, 0) goes on to
@@ -3530,6 +3608,13 @@ pub(crate) fn find_node(
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
+        if let Some(ready) = planned_upgrade_ready(substrate, interner, rules, owner, &node) {
+            if ready && (wanted == -1 || wanted == node.type_or_control) {
+                return Some(index);
+            }
+            index += 1;
+            continue;
+        }
         let is_tech_wall_node = tech_walls
             && rules
                 .building_type_at(node.type_or_control)
@@ -3647,8 +3732,7 @@ pub(crate) fn node_satisfied(
 }
 
 /// `BaseClass @ 0x0042E820`: the house's building of the node's type whose
-/// top-left cell is the node's cell. The `PowersUpBuilding=` arm is dormant
-/// (module residual).
+/// top-left cell is the node's cell. Upgrade orders use [`planned_upgrade_ready`].
 pub(crate) fn node_building(
     substrate: &ObjectSubstrate,
     owner: InternedId,
