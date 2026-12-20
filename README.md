@@ -1,3 +1,5 @@
+> **[心灵终结 3.3.6 · MO336 使用指南](docs/zh-CN/mo336.md)** — 单人战役、挑战、战役合作 V56.11、局域网联机与源码构建。此分支不附带游戏资源。
+
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K hero image" width="100%">
 
 <p align="center" dir="ltr">
