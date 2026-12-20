@@ -331,6 +331,8 @@ fn main() -> Result<()> {
             checksum: Default::default(),
             every_frame_network: true,
         };
+        #[cfg(feature = "dev-overlays")]
+        let diagnostics = ScenarioTrace::start(&mut scene.runtime.simulation);
         for _ in 0..frames {
             let frame = scene.runtime.advance_frame(
                 &[],
@@ -339,6 +341,8 @@ fn main() -> Result<()> {
                 &mut FrameEffects::empty().with_network_commands(&mut boundary),
             )?;
             ensure!(frame.tick.frame_committed, "network frame did not commit");
+            #[cfg(feature = "dev-overlays")]
+            diagnostics.drain(&mut scene.runtime.simulation, &scene.map.ini)?;
             hashes.push(
                 frame
                     .tick
@@ -348,11 +352,7 @@ fn main() -> Result<()> {
         }
     } else {
         #[cfg(feature = "dev-overlays")]
-        let diagnostics = ScenarioTrace::from_env();
-        #[cfg(feature = "dev-overlays")]
-        if diagnostics.springs {
-            scene.runtime.simulation.record_trigger_springs(true);
-        }
+        let diagnostics = ScenarioTrace::start(&mut scene.runtime.simulation);
         for i in 0..frames {
             use vera20k_core::sim::{
                 trigger_runtime::TriggerEffect,
@@ -365,10 +365,7 @@ fn main() -> Result<()> {
                 &mut FrameEffects::default(),
             )?;
             #[cfg(feature = "dev-overlays")]
-            if diagnostics.enabled() {
-                let (springs, _) = scene.runtime.simulation.take_trigger_trace();
-                diagnostics.write(scene.sim(), &scene.map.ini, &springs)?;
-            }
+            diagnostics.drain(&mut scene.runtime.simulation, &scene.map.ini)?;
             effect_count += step.trigger_effects.len();
             for effect in step.trigger_effects {
                 if let TriggerEffect::LocalizedMessage { csf_label } = effect {
@@ -483,6 +480,10 @@ fn verify_recording(
         checksum: Default::default(),
         every_frame_network: true,
     };
+    // Observe the replay only. Blocking diagnostic writes during the live
+    // session could stall a peer while its partner waits for commands.
+    #[cfg(feature = "dev-overlays")]
+    let diagnostics = ScenarioTrace::start(&mut runtime.simulation);
     let mut commands = 0usize;
     for entry in ticks {
         commands += entry.commands.len();
@@ -508,6 +509,8 @@ fn verify_recording(
             entry.tick,
             commands
         );
+        #[cfg(feature = "dev-overlays")]
+        diagnostics.drain(&mut runtime.simulation, &scene.map.ini)?;
     }
     eprintln!(
         "verified {}",
@@ -653,6 +656,22 @@ impl ScenarioTrace {
 
     fn enabled(&self) -> bool {
         self.springs || !self.actors.is_empty()
+    }
+
+    fn start(sim: &mut Simulation) -> Self {
+        let trace = Self::from_env();
+        if trace.springs {
+            sim.record_trigger_springs(true);
+        }
+        trace
+    }
+
+    fn drain(&self, sim: &mut Simulation, ini: &IniFile) -> Result<()> {
+        if self.enabled() {
+            let (springs, _) = sim.take_trigger_trace();
+            self.write(sim, ini, &springs)?;
+        }
+        Ok(())
     }
 
     fn write(

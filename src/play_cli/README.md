@@ -277,7 +277,15 @@ when available. The simulation still uses its parsed trigger records.
 With dev overlays, `VERA_TRACE_ACTOR` names one or more comma-separated
 object types. In local `play` mode both diagnostics run inside each tick
 request and write to stderr, leaving the JSON Lines response stream
-unchanged. Network peers do not install these hooks. Every 15
-simulation frames the checker shows its position, health, attackers and
-live team script line. `VERA_TRACE_SECTIONS` takes comma-separated section
+unchanged. Every 15 simulation frames the checker shows the watched
+actor's position, health, attackers and live team script line.
+
+For a `peer:` session, combine either trace with `VERA_VERIFY_REPLAY=1`.
+The checker writes diagnostics during playback, after it has checked each
+tick against the live state hash. Wait for the final `verified` line and
+a successful exit before using the trace. The live transport never waits
+on these diagnostics. A `lan:` frame-count run traces its empty command
+stream directly. The `udp:` frame-count harness does not trace triggers.
+
+`VERA_TRACE_SECTIONS` takes comma-separated section
 names to inspect the authored map orders alongside that trace.
