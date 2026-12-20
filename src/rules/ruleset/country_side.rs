@@ -679,6 +679,15 @@ impl RuleSet {
             && ty.speed == 0
     }
 
+    /// The 0.2.2.2 fire path can turn a stationary, turretless Drive hull.
+    /// Keep movement, mission admission and range checks on fixed_vehicle_for.
+    pub fn fixed_combat_hull_for(&self, ty: &ObjectType) -> bool {
+        self.fixed_vehicle_for(ty)
+            && !(self.general.fixed_vehicle_aim
+                && !ty.has_turret
+                && ty.locomotor == crate::rules::locomotor_type::LocomotorKind::Drive)
+    }
+
     /// Phobos `NoTurret.TrackTarget`: the VehicleType's nullable override, then
     /// `[General]`, effective only while the Phobos switch is on. The two
     /// consumers are `UnitClass_GetFireError @ 0x007410BB` and

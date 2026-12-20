@@ -610,6 +610,8 @@ pub struct GeneralRules {
     /// Phobos `[General] NoTurret.TrackTarget=`: allow an `OmniFire=yes`
     /// weapon's REARM answer to turn the hull too. Default no.
     pub no_turret_track_target: bool,
+    /// VERA compatibility for Phobos 0.2.2.2 turretless Drive fire turns.
+    pub fixed_vehicle_aim: bool,
     /// VERA: `[JumpjetControls] SmoothFacing=` (default no). When set, a
     /// Jumpjet's body no longer snaps to its locomotor's stale heading on
     /// take-off and turns at its ROT for an Unload
@@ -2615,6 +2617,7 @@ impl Default for GeneralRules {
             jumpjet_climb_without_cutout: false,
             omni_fire_turn_to_target: false,
             no_turret_track_target: false,
+            fixed_vehicle_aim: false,
             jumpjet_smooth_facing: false,
             jumpjet_land_nearby: 0,
             ai_nearest_enemy: false,
@@ -3418,6 +3421,9 @@ impl GeneralRules {
             ini.section_or_empty("General")
                 .read_bool("NoTurret.TrackTarget", false)
         });
+        let fixed_vehicle_aim = ini
+            .section("General")
+            .is_some_and(|s| s.read_bool("Vera.FixedVehicleAim", false));
         // VERA key, not a gamemd one; absent means the original's snaps.
         let jumpjet_smooth_facing = ini
             .section("JumpjetControls")
@@ -3714,6 +3720,7 @@ impl GeneralRules {
                 jumpjet_climb_without_cutout,
                 omni_fire_turn_to_target,
                 no_turret_track_target,
+                fixed_vehicle_aim,
                 jumpjet_smooth_facing,
                 jumpjet_land_nearby,
                 ai_nearest_enemy,
@@ -4134,6 +4141,7 @@ impl GeneralRules {
             jumpjet_climb_without_cutout,
             omni_fire_turn_to_target,
             no_turret_track_target,
+            fixed_vehicle_aim,
             jumpjet_smooth_facing,
             jumpjet_land_nearby,
             ai_nearest_enemy,

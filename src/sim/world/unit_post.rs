@@ -24,7 +24,7 @@ pub(crate) fn apply_unit_facing(
             continue;
         };
         let object = interner.object_type(entity.type_ref(), rules);
-        let fixed_vehicle = object.is_some_and(|obj| rules.fixed_vehicle_for(obj));
+        let fixed_vehicle = object.is_some_and(|obj| rules.fixed_combat_hull_for(obj));
         let rot = object.map(|obj| obj.turret_rot).unwrap_or(5);
         if let Some(write) = compute_pure_unit_facing(
             entity,

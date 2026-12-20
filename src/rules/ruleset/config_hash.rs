@@ -1312,6 +1312,9 @@ impl RuleSet {
         if self.phobos && !fixed_vehicles.is_empty() {
             b"phobos-fixed-vehicles-v1".hash(&mut hasher);
             fixed_vehicles.hash(&mut hasher);
+            if self.general.fixed_vehicle_aim {
+                b"phobos-fixed-drive-aim-v1".hash(&mut hasher);
+            }
         }
         // Phobos `NoTurret.TrackTarget` is effective through the nullable
         // VehicleType override and the global. Hash only effective overrides,

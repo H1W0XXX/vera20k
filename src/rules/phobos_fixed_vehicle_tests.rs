@@ -34,6 +34,31 @@ fn fixed_vehicle_is_a_phobos_vehicle_with_speed_zero() {
 }
 
 #[test]
+fn legacy_drive_aim_keeps_the_vehicle_fixed_and_is_part_of_lockstep() {
+    let body = "Speed=0\nTurret=no\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n";
+    let standard = vehicle("Phobos=yes\n", body);
+    let drive = standard.object("TEST").unwrap();
+    assert!(standard.fixed_combat_hull_for(drive));
+    let on = "Phobos=yes\nVera.FixedVehicleAim=yes\n";
+    let legacy = vehicle(on, body);
+    let ty = legacy.object("TEST").unwrap();
+    assert!(legacy.fixed_vehicle_for(ty));
+    assert!(!legacy.fixed_combat_hull_for(ty));
+    assert_ne!(
+        standard.simulation_config_hash(),
+        legacy.simulation_config_hash()
+    );
+
+    let turret = vehicle(on, &body.replace("Turret=no", "Turret=yes"));
+    assert!(turret.fixed_combat_hull_for(turret.object("TEST").unwrap()));
+    let hover = vehicle(on, &body.replace("4A582741", "4A582742"));
+    assert!(hover.fixed_combat_hull_for(hover.object("TEST").unwrap()));
+    let off = vehicle("Phobos=no\nVera.FixedVehicleAim=yes\n", body);
+    assert!(!off.fixed_vehicle_for(off.object("TEST").unwrap()));
+    assert!(!off.phobos());
+}
+
+#[test]
 fn no_turret_track_target_resolves_the_vehicle_override_then_general() {
     let global_on = vehicle("Phobos=yes\nNoTurret.TrackTarget=yes\n", "");
     let ty = global_on.object("TEST").expect("TEST type");

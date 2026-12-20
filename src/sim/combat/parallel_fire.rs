@@ -1277,7 +1277,7 @@ fn compute_pure_unit(
         obj.turret_rot,
         binary_frame,
         view.rules.ra2(),
-        view.rules.fixed_vehicle_for(obj),
+        view.rules.fixed_combat_hull_for(obj),
     );
     // A Drive or Ship unit whose hull turns is moving
     // (`DriveLocomotionClass::Is_Moving_Now`), and a mover is not ready to

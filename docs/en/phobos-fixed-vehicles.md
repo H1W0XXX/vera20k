@@ -50,3 +50,21 @@ Speed=0                    ; the Vehicle type is fixed
 - `sim/world/unit_post.rs`, `sim/combat/parallel_fire.rs` and `sim/combat/world_fire.rs`: the hull, Jumpjet locomotion and OmniFire turn writers consult `fixed_vehicle_for`; turret writes do not.
 - `rules/ruleset/config_hash.rs`: `phobos-fixed-vehicles-v1`, only while Phobos is on and at least one Vehicle type has `Speed=0`.
 - Tests: `rules/phobos_fixed_vehicle_tests.rs`, `sim/movement/track_fresh.rs`, `sim/world/techno_ai/tests.rs` and `sim/combat/fire_error_tests.rs`.
+
+## Optional legacy fire turns
+
+For mods using the Phobos 0.2.2.2 behavior, set `Vera.FixedVehicleAim=yes`
+in `[General]` in the private rules profile on **every peer**. This VERA
+setting defaults to off and does not activate Phobos by itself. A turretless
+Drive vehicle with zero speed can turn its hull in place to aim. Turrets,
+Jumpjets, movement orders, range refusal and OmniFire tracking keep their
+existing behavior. The rules digest includes the switch when fixed vehicles
+are present.
+
+In a controlled test with Ares 20.333.289 and Phobos 0.2.2.2 a stationary
+Drive vehicle engaged a tagged target seven cells north. The native target
+destruction markers were frames 45, 46, 46 and 47 for initial headings
+0, 64, 192 and 128 at ROT 50. At ROT 5 the last marker moved to 69,
+the same as a mobile control at that turn rate. A zero-damage control
+reached only the frame 300 timeout. These observations cover fire turns,
+not general permission for fixed vehicles to rotate or travel.
