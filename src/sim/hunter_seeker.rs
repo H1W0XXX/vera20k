@@ -565,7 +565,7 @@ pub(crate) fn ares_hunter_seeker_detonate(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
-    let Some((damage, warhead)) = hunter_seeker_weapon(entities, &*interner, id, rules) else {
+    let Some((damage, warhead)) = hunter_seeker_weapon(entities, interner, id, rules) else {
         return;
     };
     let Some((entity, status)) = entities.get_with_status(id) else {
@@ -612,7 +612,7 @@ pub(crate) fn ares_hunter_seeker_detonate(
 pub(crate) fn ares_hunter_seeker_parting_strike(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
@@ -630,7 +630,7 @@ pub(crate) fn ares_hunter_seeker_parting_strike(
 /// GetWeapon(0) (vt+0x3F8) at the hunter's veterancy: Damage and Warhead.
 fn hunter_seeker_weapon(
     entities: &EntityStore,
-    interner: &StringInterner,
+    interner: &mut StringInterner,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Option<(i32, InternedId)> {
@@ -639,7 +639,9 @@ fn hunter_seeker_weapon(
     let weapon =
         crate::sim::combat::combat_weapon::primary_for_tier(object, entity.veterancy.rank())
             .and_then(|weapon| rules.weapon(weapon))?;
-    let warhead = interner.get(weapon.warhead.as_deref()?)?;
+    // A seeker can hit before anything has fired this warhead. Rule type
+    // preloading does not guarantee an existing warhead handle.
+    let warhead = interner.intern(weapon.warhead.as_deref()?);
     Some((weapon.damage, warhead))
 }
 

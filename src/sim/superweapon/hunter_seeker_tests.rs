@@ -97,7 +97,9 @@ fn check_hunter_launch(late: bool) {
          HunterSeekerEmergeSpeed=6\nHunterSeekerDescentSpeed=6\n\
          HunterSeekerDetonateProximity=150\nHunterSeekerDescendProximity=700\n\
          [Seek]\nHunterSeeker.Type=FLYER\nHunterSeeker.Buildings=LAUNCHER\n\
-         [FLYER]\nHunterSeeker=yes\nFlightLevel=400\nSpeed=28\nSelectable=no\n",
+         [FLYER]\nHunterSeeker=yes\nFlightLevel=400\nSpeed=28\nSelectable=no\n\
+         Primary=DroneStrike\n[DroneStrike]\nDamage=200\nROF=20\nRange=3\nWarhead=DroneWH\n\
+         [DroneWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     );
     sim.spawn_object("LAUNCHER", "Americans", 8, 10, 0, &rules)
         .unwrap();
@@ -130,6 +132,7 @@ fn check_hunter_launch(late: bool) {
         )
     };
     let start = position(&sim);
+    assert!(sim.interner.get("DroneWH").is_none());
     let step = |sim: &mut Simulation| {
         sim.tick_air_movement_with_cell_lists_one(id, &rules, None, &mut FrameEffects::default())
             .unwrap();
@@ -152,4 +155,24 @@ fn check_hunter_launch(late: bool) {
     let after = position(&sim);
     assert_eq!(after.z - start.z, 400);
     assert!(after.x > start.x, "{start:?} -> {after:?}");
+    for _ in 40..100 {
+        if !sim
+            .substrate
+            .entities
+            .get_with_core(id)
+            .is_some_and(|(_, core)| core.is_alive())
+        {
+            break;
+        }
+        step(&mut sim);
+    }
+    assert!(sim.interner.get("DroneWH").is_some());
+    for victim in [id, prey] {
+        assert!(
+            !sim.substrate
+                .entities
+                .get_with_core(victim)
+                .is_some_and(|(_, core)| core.is_alive())
+        );
+    }
 }
