@@ -678,3 +678,75 @@ fn ai_auto_deploy_mcv_skips_the_guard_unload_with_a_yard() {
         "with the Phobos switch off the key does nothing"
     );
 }
+
+#[test]
+fn ai_yard_unload_releases_a_stranded_hunt_destination_but_keeps_the_current_segment() {
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::movement::track_process::TrackFamily;
+    let ini = "[AI]\nBuildConst=YARD\n[VehicleTypes]\n0=MCV\n[BuildingTypes]\n0=YARD\n\
+        [MCV]\nStrength=1000\nSpeed=5\nROT=5\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nDeploysInto=YARD\n\
+        [YARD]\nStrength=1000\nConstructionYard=yes\nDeployFacing=4\n[Unload]\nRate=0.016\n[Clear]\nBuildable=yes\n";
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(ini),
+        &IniFile::from_str("[YARD]\nFoundation=4x3\n"),
+    )
+    .unwrap();
+    for (human, head) in [(false, true), (true, false), (false, false)] {
+        let mut sim = Simulation::new();
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        let owner = sim.interner.intern("AIHouse");
+        let country = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(country), human, 10_000, 10));
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches {
+                auto_base_building: true,
+                ..Default::default()
+            });
+        // Use a mission-supplied plan. This fixture has no country rules
+        // or production arrays for a generated skirmish base.
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .base_plan_mut()
+            .set_nodes_for_test(vec![crate::sim::base_plan::BasePlanNode {
+                type_or_control: rules.building_type_index("YARD").unwrap(),
+                packed_cell: crate::sim::base_plan::pack_base_plan_cell(19, 21),
+                filled: false,
+                retry_count: 0,
+            }]);
+        let id = sim
+            .spawn_object("MCV", "AIHouse", 20, 22, 128, &rules)
+            .unwrap();
+        let mut effects = FrameEffects::default();
+        let cell = NavTargetRef::cell(20, 19);
+        assert!(sim.set_unit_destination(id, cell, &rules, true, &mut effects));
+        let family = TrackFamily::Drive;
+        let (e, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
+        hot.mission_mut()
+            .set_current_for_test(MissionId::from_known(MissionType::Unload), 1);
+        let loco = e.locomotor.as_mut().unwrap();
+        assert!(!loco.track_motion(family).unwrap().active());
+        let dest = loco.track_destination(family).unwrap();
+        if head {
+            assert!(loco.store_track_head(family, Some(dest)));
+        }
+        assert_eq!(movement::motion_query::is_moving(e), Some(true));
+        mission_unload(&mut sim, id, &rules, None, &mut effects);
+        let e = sim.entities().get(id).unwrap();
+        if human || head {
+            assert_eq!(e.navigation.nav_com(), Some(cell));
+            assert_eq!(movement::motion_query::is_moving(e), Some(true));
+        } else {
+            assert_eq!(e.navigation.nav_com(), None);
+            assert_eq!(movement::motion_query::is_moving(e), Some(false));
+            mission_unload(&mut sim, id, &rules, None, &mut effects);
+            assert_eq!(yards(&sim), 1);
+        }
+    }
+}

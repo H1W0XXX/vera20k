@@ -491,6 +491,24 @@ fn queue(
     );
 }
 
+fn stranded_yard_destination(sim: &Simulation, e: &GameEntity, rules: &RuleSet) -> bool {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::components::NavTargetRef;
+    use movement::track_process::TrackFamily;
+
+    let Some(loco) = e.locomotor.as_ref() else {
+        return false;
+    };
+    loco.active_kind() == LocomotorKind::Drive
+        && loco.track_motion(TrackFamily::Drive).is_some_and(|drive| {
+            !drive.active() && drive.head_to().is_none() && drive.destination().is_some()
+        })
+        && matches!(e.navigation.nav_com(), Some(NavTargetRef::Cell { .. }))
+        && !e.seldom.mcv_deploy_pending.is_pending()
+        && deploys_into_build_const(&sim.interner, e, rules)
+        && owner_builds_its_own_base(&sim.session, &sim.houses, &sim.ext_modules, e)
+}
+
 /// Returns a delay to the existing MissionClass epilogue, even when Deploy
 /// removed the caller. Every ordinary MCV branch reaches 0x0073DE3A's RNG draw.
 pub(crate) fn mission_unload(
@@ -537,6 +555,21 @@ pub(crate) fn mission_unload(
                         && queued != MissionId::from_known(MissionType::Unload)
                 }) {
                     let _ = sim.substrate.mission_commence_exact(id, now);
+                } else if state == Some(1)
+                    && queued == Some(MissionId::NONE)
+                    && sim
+                        .substrate
+                        .entities
+                        .get(id)
+                        .is_some_and(|e| stranded_yard_destination(sim, e, rules))
+                {
+                    // Hunt can publish a fallback cell after script 9 cleared the
+                    // destination but before Unload commenced. Unload cannot start
+                    // a fresh drive segment, yet that cell alone keeps Is_Moving
+                    // true forever. Release it through the normal setter and let
+                    // the next dispatch perform the ordinary footprint check.
+                    sim.assign_null_destination(id, rules);
+                    sim.apply_call_follow_ups(rules, effects);
                 }
             } else {
                 sim.deploy_mcv(id, rules, registry, effects);
