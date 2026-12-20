@@ -634,6 +634,35 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
 }
 
 #[test]
+fn phobos_legacy_mo_building_palettes_preserve_house_colour_and_effects() {
+    use crate::rules::ini_parser::IniFile;
+    let house = HouseColorIndex(2);
+    let global = (ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
+    let owner = (ShpPaletteContext::AnimScheme, house);
+    for (rules_root, art_root, extra, expected) in [
+        ("rulesmo.ini", "ARTMO.INI", "", owner),
+        ("rulesmo.ini", "artmd.ini", "", global),
+        ("rulesmd.ini", "artmo.ini", "", global),
+        ("rulesmo.ini", "artmo.ini", "TheaterPalette=no", global),
+        ("rulesmo.ini", "artmo.ini", "TheaterPalette=yes", owner),
+    ] {
+        let ini = IniFile::from_str(&format!(
+            "[YAPOWR_A]\nImage=YGPOWR_A\nShadow=yes\n{extra}\n\
+             [IRDMCELL]\nShouldUseCellDrawer=no\n"
+        ));
+        let mut rules = RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).unwrap();
+        rules.install_art_data(ArtRegistry::from_game_ini(&ini, rules_root, art_root));
+        assert!(rules.phobos());
+        let key = |name| {
+            let config = rules.art().anim_runtime_config(name).expect("animation");
+            building_anim_palette_key(Some(config), rules.phobos(), Some(&rules), house)
+        };
+        assert_eq!(key("YAPOWR_A"), expected);
+        assert_eq!(key("IRDMCELL"), global);
+    }
+}
+
+#[test]
 fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
     let directory = StoredFrameTestDirectory::new();
     std::fs::write(directory.0.join("YGTEST.SHP"), raw_shp(&[([2, 2], 1); 4]))

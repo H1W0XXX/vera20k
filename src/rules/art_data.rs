@@ -2206,6 +2206,9 @@ pub struct ArtRegistry {
     /// `Weapon=`/`Damage.Delay=` keys only reach play through Phobos when it
     /// is true; Ares/Kratos keep their own reads.
     phobos: bool,
+    /// Presentation only. Legacy MO building slots use the owner's scheme
+    /// even when unrelated Rules keys activate Phobos automatically.
+    legacy_building_palettes: bool,
     /// Whether Kratos plays in this game (`RuleSet::kratos`), set by
     /// `RuleSet::install_art_data`; Kratos's reads of the shared keys count
     /// toward play only while it is true.
@@ -2562,6 +2565,24 @@ pub fn read_infantry_discharge_frames(section: &IniSection, frames: &mut [i32; 4
 }
 
 impl ArtRegistry {
+    /// MO 3.3.6 and its V56.11 pack predate the Phobos building palette
+    /// default. EffectsRequireVerses can enable Phobos even in the base
+    /// campaign. Keep newer ART sets using TheaterPalette on the modern path.
+    pub fn from_game_ini(ini: &IniFile, rules_root: &str, art_root: &str) -> Self {
+        let mut art = Self::from_ini(ini);
+        art.legacy_building_palettes = rules_root.eq_ignore_ascii_case("rulesmo.ini")
+            && art_root.eq_ignore_ascii_case("artmo.ini")
+            && !art
+                .anim_runtime_configs
+                .iter()
+                .any(|(_, config)| config.phobos_theater_palette.is_some());
+        art
+    }
+
+    pub fn legacy_building_palettes(&self) -> bool {
+        self.legacy_building_palettes
+    }
+
     /// Parse all sections from an art.ini IniFile into the registry.
     pub fn from_ini(ini: &IniFile) -> Self {
         let mut entries: LookupMap<String, ArtEntry> = LookupMap::default();
@@ -2870,6 +2891,7 @@ impl ArtRegistry {
             kratos_anim_keys,
             anim_type_images: HashMap::new(),
             phobos: false,
+            legacy_building_palettes: false,
             kratos: false,
             anim_theater_flags,
             scheduler_anim_types: BTreeSet::new(),
@@ -2894,6 +2916,7 @@ impl ArtRegistry {
             kratos_anim_keys: Vec::new(),
             anim_type_images: HashMap::new(),
             phobos: false,
+            legacy_building_palettes: false,
             kratos: false,
             anim_theater_flags: HashMap::new(),
             scheduler_anim_types: BTreeSet::new(),

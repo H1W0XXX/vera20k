@@ -2794,8 +2794,11 @@ fn emit_building_anims(
         // `ShouldUseCellDrawer` palette arm (default false for a non-tile
         // slot); IsVeins keeps native priority. The shared context also
         // matches the atlas pre-registration for Tiled and AltPalette slots.
-        let cell_drawer =
-            crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
+        let cell_drawer = crate::render::sprite_atlas::building_anim_cell_drawer(
+            Some(runtime_config),
+            phobos,
+            rules,
+        );
         let (context, key_house_color) = crate::render::sprite_atlas::building_anim_palette_key(
             Some(runtime_config),
             phobos,

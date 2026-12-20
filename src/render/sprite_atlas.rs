@@ -516,11 +516,13 @@ pub fn anim_cell_drawer(
 /// `TheaterPalette=` defaults to false for a non-tile building slot;
 /// `IsVeins=yes` keeps the stock choice ahead of `TheaterPalette`, and terrain
 /// tiles use [`anim_cell_drawer`] with their default true.
+/// Legacy MO ART retains the stock choice for these slots alone.
 pub fn building_anim_cell_drawer(
     config: Option<&art_data::AnimTypeRuntimeConfig>,
     phobos: bool,
+    rules: Option<&RuleSet>,
 ) -> bool {
-    if !phobos {
+    if !phobos || rules.is_some_and(|rules| rules.art().legacy_building_palettes()) {
         return config.is_none_or(|config| config.should_use_cell_drawer);
     }
     let Some(config) = config else {
@@ -554,7 +556,7 @@ pub fn building_anim_palette_key(
     if config.is_some_and(|config| config.tiled) {
         return (ShpPaletteContext::AnimPalette, HouseColorIndex(0));
     }
-    if building_anim_cell_drawer(config, phobos) {
+    if building_anim_cell_drawer(config, phobos, rules) {
         return (ShpPaletteContext::AnimScheme, building_house_color);
     }
     if phobos && config.is_some_and(|config| config.alt_palette) {

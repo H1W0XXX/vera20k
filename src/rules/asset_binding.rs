@@ -38,7 +38,8 @@ pub fn bind_rules_art_metadata(
     // This load's art problems, shown once its match has loaded
     // (`input::messages::post_art_problems`), start here.
     art_problems::begin();
-    let mut art = ArtRegistry::from_ini(fixed_art);
+    let roots = assets.ini_roots();
+    let mut art = ArtRegistry::from_game_ini(fixed_art, roots.rules(), roots.art());
     adopt_game_folder_pictures(&mut art, assets, theater_ext, theater_name);
     rules.install_art_data(art);
     let (populated, fallback) = rules.populate_anim_frame_dims(assets, theater_ext, theater_name);
