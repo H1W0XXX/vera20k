@@ -240,25 +240,7 @@ fn exit_fixture() -> (Simulation, RuleSet, InternedId, u64, u64) {
 
 #[test]
 fn planned_upgrades_install_once_per_host_and_advance_the_yard() {
-    let ini = EXIT_RULES
-        .replace("1=PLAIN", "1=PLAIN\n2=TURBINE")
-        .replace("[PLAIN]", "[PLAIN]\nPower=200\nUpgrades=2");
-    let rules = RuleSet::from_ini_with_fixed_art_for_test(
-        &IniFile::from_str(&format!(
-            "{ini}\n[TURBINE]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=-1\nPower=150\n"
-        )),
-        &IniFile::from_str("[YARD]\nFoundation=2x2\n[PLAIN]\nFoundation=2x2\n"),
-    )
-    .unwrap();
-    let (mut sim, owner) = computer_house(false);
-    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    let yard = sim
-        .spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
-        .unwrap();
-    let hosts = [16, 19].map(|x| {
-        sim.spawn_object("PLAIN", "AIHouse", x, 16, 0, &rules)
-            .unwrap()
-    });
+    let (mut sim, rules, owner, yard, hosts) = upgrade_fixture();
     let upgrade = rules.building_type_index("TURBINE").unwrap();
     // The first site has no host. Keep it available for a later rebuild.
     let nodes = [9, 16, 19].map(|x| BasePlanNode {
@@ -318,7 +300,8 @@ fn planned_upgrades_install_once_per_host_and_advance_the_yard() {
     }
     sim.assess_power_for_test(&rules);
     assert_eq!(sim.power_states()[&owner].effective_totals(), (700, 0));
-    sim.spawn_object("PLAIN", "AIHouse", 9, 16, 0, &rules).unwrap();
+    sim.spawn_object("PLAIN", "AIHouse", 9, 16, 0, &rules)
+        .unwrap();
     assert_eq!(
         find_node(
             &sim.substrate,
@@ -333,6 +316,99 @@ fn planned_upgrades_install_once_per_host_and_advance_the_yard() {
         ),
         Some(0),
     );
+}
+
+fn upgrade_fixture() -> (Simulation, RuleSet, InternedId, u64, [u64; 2]) {
+    let ini = EXIT_RULES
+        .replace("1=PLAIN", "1=PLAIN\n2=TURBINE\n3=RADAR")
+        .replace("[PLAIN]", "[PLAIN]\nPower=200\nUpgrades=2");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&format!(
+            "{ini}\n[TURBINE]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=-1\nPower=150\n[RADAR]\nStrength=100\nPowersUpBuilding=PLAIN\nPowersUpToLevel=1\n"
+        )),
+        &IniFile::from_str("[YARD]\nFoundation=2x2\n[PLAIN]\nFoundation=2x2\n"),
+    )
+    .unwrap();
+    let (mut sim, owner) = computer_house(false);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let yard = sim
+        .spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
+        .unwrap();
+    let hosts = [16, 19].map(|x| {
+        sim.spawn_object("PLAIN", "AIHouse", x, 16, 0, &rules)
+            .unwrap()
+    });
+    (sim, rules, owner, yard, hosts)
+}
+
+#[test]
+fn unplaced_upgrade_uses_one_free_host_and_respects_the_next_fixed_site() {
+    let (mut sim, rules, owner, yard, [reserved, free]) = upgrade_fixture();
+    let upgrade = rules.building_type_index("TURBINE").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([upgrade, upgrade]);
+    plan.assign_site(1, pack_base_plan_cell(16, 16));
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let product = sim
+        .construct_object_limbo_at_height("TURBINE", "AIHouse", 0, 0, 0, 0, &rules, &mut effects)
+        .unwrap();
+    assert_eq!(
+        exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+        BuildingExit::Placed
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(reserved)
+            .unwrap()
+            .building_upgrades()
+            .count(),
+        0
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(free)
+            .unwrap()
+            .building_upgrades()
+            .count(),
+        1
+    );
+    assert_eq!(
+        sim.houses[&owner].base_plan().nodes()[0].packed_cell,
+        pack_base_plan_cell(19, 16)
+    );
+    sim.spawn_object("PLAIN", "AIHouse", 9, 16, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            upgrade,
+            None
+        ),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_different_fixed_upgrade_keeps_its_required_first_slot() {
+    let (mut sim, rules, owner, _, _) = upgrade_fixture();
+    let turbine = rules.building_type_index("TURBINE").unwrap();
+    let radar = rules.building_type_index("RADAR").unwrap();
+    let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+    plan.rebuild([turbine,radar]);
+    plan.assign_site(1,pack_base_plan_cell(16,16));
+    let selected = planned_upgrade_site(
+        &sim.substrate,&sim.interner,&sim.houses,&rules,owner,
+        &plan_node(&sim.houses,owner,0),rules.building_type_at(turbine).unwrap(),
+    );
+    assert_eq!(selected,Some(pack_base_plan_cell(19,16)));
 }
 
 fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {

@@ -723,28 +723,26 @@ fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
         })
 }
 
-/// A PowersUpBuilding plan entry names an existing host cell. Keep that
-/// address even when its host is missing or full, so a later node can run
-/// and rebuilding the host can make the upgrade available again. Installed
-/// upgrades survive only in the host's slots (BaseClass 0x0042E820).
-/// Ordinary building nodes use the normal placement and replan checks.
-fn planned_upgrade_ready(
+/// A fixed upgrade order keeps its host address while the building is
+/// absent. Recalculated skirmish plans have no addresses. For those, scan
+/// the house's ordered building list without taking a host reserved by a
+/// fixed order. Selection, queue admission and exit must agree on eligibility.
+fn planned_upgrade_site(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     node: &BasePlanNode,
-) -> Option<bool> {
-    let ty = rules.building_type_at(node.type_or_control)?;
-    ty.building_upgrade().host()?;
-    let host = map_cell(node.packed_cell)
-        .filter(|_| node.packed_cell != 0)
-        .and_then(|(x, y)| {
-            substrate
-                .occupancy
-                .first_building_on_layer(x, y, MovementLayer::Ground)
-        });
-    Some(host.is_some_and(|id| {
+    ty: &ObjectType,
+) -> Option<u32> {
+    let host_at = |packed| {
+        let (x, y) = map_cell(packed)?;
+        substrate
+            .occupancy
+            .first_building_on_layer(x, y, MovementLayer::Ground)
+    };
+    let ready = |id, ty: &ObjectType| {
         crate::sim::building_upgrades::can_install_building_upgrade(
             &substrate.entities,
             interner,
@@ -753,14 +751,51 @@ fn planned_upgrade_ready(
             owner,
             rules,
         ) && substrate.entities.get(id).is_some_and(|building| {
-            !building
-                .building_upgrades()
+            let upgrades = building.building_upgrades();
+            !upgrades
                 .types()
                 .iter()
+                .take(usize::try_from(upgrades.count()).unwrap_or(0))
                 .flatten()
                 .any(|&kind| interner.resolve(kind).eq_ignore_ascii_case(&ty.id))
         })
-    }))
+    };
+    if node.packed_cell != 0 {
+        return ready(host_at(node.packed_cell)?, ty).then_some(node.packed_cell);
+    }
+    let house = houses.get(&owner)?;
+    house.base_projection().buildings().iter().find_map(|&id| {
+        let building = substrate.entities.get(id)?;
+        if !ready(id, ty) {
+            return None;
+        }
+        let cell = pack_base_plan_cell(
+            i32::from(building.position.rx()),
+            i32::from(building.position.ry()),
+        );
+        if cell == 0 || host_at(cell) != Some(id) {
+            return None;
+        }
+        let reserved = house.base_plan().nodes().iter().any(|other| {
+            other.packed_cell != 0
+                && host_at(other.packed_cell) == Some(id)
+                && rules.building_type_at(other.type_or_control).is_some_and(|fixed| ready(id, fixed))
+        });
+        (!reserved).then_some(cell)
+    })
+}
+
+fn planned_upgrade_ready(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    node: &BasePlanNode,
+) -> Option<bool> {
+    let ty = rules.building_type_at(node.type_or_control)?;
+    ty.building_upgrade().host()?;
+    Some(planned_upgrade_site(substrate, interner, houses, rules, owner, node, ty).is_some())
 }
 
 /// Read-only counterpart of [`find_node`]'s open-node test (`wanted == -1`):
@@ -776,7 +811,7 @@ fn node_is_open_in_plan(
     node: &BasePlanNode,
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    if let Some(ready) = planned_upgrade_ready(substrate, interner, rules, owner, node) {
+    if let Some(ready) = planned_upgrade_ready(substrate, interner, houses, rules, owner, node) {
         return ready;
     }
     if node_satisfied(substrate, overlays, rules, owner, node, registry) {
@@ -2057,7 +2092,18 @@ fn exit_building_placement(
         let Some(index) = node else {
             return BuildingExit::Failed;
         };
-        let packed = plan_node(&sim.houses, owner, index).packed_cell;
+        let order = plan_node(&sim.houses, owner, index);
+        let Some(packed) = planned_upgrade_site(
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            rules,
+            owner,
+            &order,
+            ty,
+        ) else {
+            return BuildingExit::Failed;
+        };
         let Some((x, y)) = map_cell(packed) else {
             return BuildingExit::Failed;
         };
@@ -2076,6 +2122,13 @@ fn exit_building_placement(
             .is_none()
         {
             return BuildingExit::Failed;
+        }
+        // Bind a generated order only after installation. Leaving it
+        // unbound would spread one upgrade to every future host.
+        if order.packed_cell == 0
+            && let Some(house) = sim.houses.get_mut(&owner)
+        {
+            house.base_plan_mut().assign_site(index, packed);
         }
         if rules.npatch()
             && let Some(house) = sim.houses.get_mut(&owner)
@@ -3608,7 +3661,8 @@ pub(crate) fn find_node(
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
-        if let Some(ready) = planned_upgrade_ready(substrate, interner, rules, owner, &node) {
+        if let Some(ready) = planned_upgrade_ready(substrate, interner, houses, rules, owner, &node)
+        {
             if ready && (wanted == -1 || wanted == node.type_or_control) {
                 return Some(index);
             }
