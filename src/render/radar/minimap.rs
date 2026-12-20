@@ -69,6 +69,7 @@ pub enum MinimapCellRadarSource {
     Overlay {
         overlay_id: crate::rules::overlay_types::OverlayId,
         frame: u8,
+        radar_invisible: bool,
         is_tiberium: bool,
         has_cell_anim: bool,
         has_tiberium_type: bool,

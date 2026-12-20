@@ -167,6 +167,8 @@ pub struct OverlayTypeFlags {
     /// packed value exceeds5. Other overlay previews prefer the SHP header;
     /// in-match Cell radar has its own Tiberium/CellAnim selection.
     pub radar_color: Option<[u8; 3]>,
+    /// Suppress this overlay on the live radar without changing cell occupation.
+    pub radar_invisible: bool,
     /// Canonical Land= value. Constructor default is Clear.
     pub land: LandType,
     /// Whether CellClass retains the overlay's land instead of restoring tile land.
@@ -223,6 +225,7 @@ impl Default for OverlayTypeFlags {
             land_speed_costs: None,
             land_ground_blocked: false,
             radar_color: None,
+            radar_invisible: false,
             strength: 1,
             damage_levels: 1,
         }
@@ -467,6 +470,7 @@ impl OverlayTypeRegistry {
                     land_speed_costs,
                     land_ground_blocked,
                     radar_color,
+                    radar_invisible: type_section.read_bool("RadarInvisible", false),
                     strength,
                     damage_levels: 1,
                 });

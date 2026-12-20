@@ -185,6 +185,7 @@ pub fn minimap_overlay_datum(
         source: MinimapCellRadarSource::Overlay {
             overlay_id,
             frame,
+            radar_invisible: flags.is_some_and(|f| f.radar_invisible),
             is_tiberium,
             has_cell_anim,
             has_tiberium_type,
@@ -258,6 +259,7 @@ pub(super) fn overlay_radar_color(
     let MinimapCellRadarSource::Overlay {
         overlay_id,
         frame,
+        radar_invisible,
         is_tiberium,
         has_cell_anim,
         has_tiberium_type,
@@ -267,7 +269,9 @@ pub(super) fn overlay_radar_color(
     };
     // 47C108..47C136's nested 100/101 then 231/232 tests cannot both
     // match. Those four IDs reach Overlay5FED00; only 239 skips it.
-    if overlay_id == 239 {
+    // Invisible map blockers (e.g. MO PALET01/04) have bright editor
+    // colors in their SHP. Leave the underlying terrain visible instead.
+    if radar_invisible || overlay_id == 239 {
         return None;
     }
     let frame = if [Family::Low, Family::High]
@@ -535,6 +539,7 @@ mod radar_color_tests {
             source: MinimapCellRadarSource::Overlay {
                 overlay_id,
                 frame,
+                radar_invisible: false,
                 is_tiberium,
                 has_cell_anim,
                 has_tiberium_type,
@@ -573,6 +578,26 @@ mod radar_color_tests {
             ([60; 3], [60; 3]),
             "missing TMP subimage bypasses theater math",
         );
+    }
+
+    #[test]
+    fn radar_invisible_blockers_reveal_the_tile_without_filtering_by_color() {
+        let ini = crate::rules::ini_parser::IniFile::from_str(
+            "[OverlayTypes]\n0=BLOCK\n1=SHOW\n2=DEFAULT\n\
+             [BLOCK]\nRadarInvisible=yes\nIsRubble=yes\n\
+             [SHOW]\nRadarInvisible=no\n[DEFAULT]\nDrawFlat=yes\n",
+        );
+        let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
+        let purple = [252, 0, 252];
+        let colors = HashMap::from([((0, 0), purple), ((1, 0), purple), ((2, 0), purple)]);
+        let color = |id| {
+            let datum = minimap_overlay_datum(1, 1, id, 0, Some(&registry), None);
+            overlay_radar_color(datum, &colors)
+        };
+        assert_eq!(color(0), None);
+        assert!(registry.flags(0).unwrap().is_rubble);
+        assert_eq!(color(1), Some(purple));
+        assert_eq!(color(2), Some(purple));
     }
 
     #[test]
