@@ -234,3 +234,26 @@ fn superweapon_money_saved_wallet_and_charge_do_not_repeat_settlement() {
 
 #[path = "money_two_stage_tests.rs"]
 mod two_stage_tests;
+
+#[test]
+fn paid_battery_checks_funds_and_charges_once_per_activation() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules(
+        "[SuperWeaponTypes]\n5=Boost\n[Boost]\nType=Battery\nRechargeTime=1\n\
+         IsPowered=no\nMoney.Amount=-800\nSW.Unstoppable=yes\nSW.ChargeToDrainRatio=.2\n",
+    );
+    for credits in [799, 800, 2000] {
+        let (mut sim, owner) = world(&rules, credits, true);
+        let id = ready(&mut sim, &rules, owner, "Boost", false);
+        let launched = credits >= 800;
+        assert_eq!(fire(&mut sim, &rules, owner, id, (0, 0)), launched);
+        assert!(!fire(&mut sim, &rules, owner, id, (0, 0)));
+        let instance = &sim.super_weapons[&owner][&id];
+        assert_eq!(instance.charge_drain_state(), if launched { 2 } else { 1 });
+        assert_eq!(instance.ares_launch_count(), i32::from(launched));
+        assert_eq!(
+            sim.houses[&owner].economy().credits(),
+            credits - 800 * i32::from(launched)
+        );
+    }
+}

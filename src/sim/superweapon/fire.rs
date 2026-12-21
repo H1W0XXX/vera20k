@@ -608,7 +608,9 @@ fn click_fire(
             sim.apply_call_follow_ups(rules, frame_effects);
         }
         if called_launch {
-            let launched_by = launch(
+            // Settle Money.Amount only after successful activation, just as
+            // for ordinary Ares launches. Turning off never pays a second fee.
+            dispatch_launch(
                 sim,
                 rules,
                 owner,
@@ -617,60 +619,8 @@ fn click_fire(
                 cell,
                 overlay_registry,
                 frame_effects,
+                payment,
             );
-            // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3).
-            if launched_by.is_some() {
-                raise_module_super_weapon_launched(
-                    &mut sim.substrate.call_follow_ups,
-                    &sim.interner,
-                    &sim.houses,
-                    &sim.trigger_runtime,
-                    rules,
-                    owner,
-                    sw_type_id,
-                    cell,
-                );
-                sim.apply_call_follow_ups(rules, frame_effects);
-            }
-            // Launch reaches the common SWTypeExt::Launch10032ED0 for a new
-            // type here too. Its money step never settles: Fire_SW refuses a
-            // charge-drain type with Money.Amount before this click.
-            if launched_by == Some(LaunchRoute::Ares) {
-                super::ares_presentation::on_launch(
-                    sim.object_placement_scope_depth(),
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    &mut sim.terrain_objects,
-                    &sim.ore_growth_config,
-                    &mut sim.ore_growth_state,
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.native_unique_ids,
-                    &sim.house_alliances,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.sound_events,
-                    &mut sim.projectiles,
-                    &mut sim.houses,
-                    &mut sim.map.resolved_terrain,
-                    &sim.map.shared_cell_dummy,
-                    &mut sim.map.overlay_grid,
-                    &mut sim.map.smudge_grid,
-                    &mut sim.dirty_cells,
-                    &sim.super_weapons,
-                    &mut sim.alpha_shapes,
-                    rules,
-                    owner,
-                    sw_type_id,
-                    cell,
-                );
-                super::raise_ares_activation_events(
-                    &mut sim.substrate.call_follow_ups,
-                    owner,
-                    sw_type_id,
-                    cell,
-                );
-                sim.apply_call_follow_ups(rules, frame_effects);
-            }
         }
         return called_launch;
     }
@@ -918,12 +868,19 @@ fn click_fire_admission(
     ares: bool,
     lightning_capacity: i32,
 ) -> bool {
-    if sw.use_charge_drain {
-        return false;
-    }
     let Some(instance) = super_instance(&mut *super_weapons, owner, sw_type_id) else {
         return false;
     };
+    if sw.use_charge_drain {
+        // Paid Battery powers enter here before ClickFire mutates the timer.
+        // State 1 can activate. A queued repeat during drain must not toggle
+        // the power off or charge again.
+        return ares
+            && sw.kind == SuperWeaponKind::Battery
+            && instance.click_fire_admits()
+            && !instance.is_suspended()
+            && instance.charge_drain_state() == 1;
+    }
     if !instance.click_fire_admits() && !sw.post_click {
         return false;
     }
